@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 #[path = "../game/src/roster.rs"]
 pub mod roster;
+mod sheets;
 use roster::{ARENAS, FIGHTERS, WEAPONS};
 
 const LOGIC: &[u8] = include_bytes!("../logic/bushido_blade2.wasm");
@@ -16,12 +17,12 @@ pub const GAME: Game = Game {
     id: "bushido_blade2",
     name: "Bushido Blade 2",
     version: env!("CARGO_PKG_VERSION"),
-    data: 2,
+    data: 3,
     stage: Some("ALPHA"),
     inputs: &[Input {
         id: "bushido_blade2",
         name: "Bushido Blade 2",
-        about: "PlayStation, USA (SLUS-00663). Versus CPU and local versus.",
+        about: "PlayStation, USA (SLUS-00663). Versus CPU, and up to four players on one device or online.",
         choose: "Choose a CUE with its BIN, a CHD, or a ZIP or 7z of the disc. ISO images have no music.",
         required: true,
         kind: InputKind::Image,
@@ -38,7 +39,8 @@ pub fn files(music: bool) -> BTreeSet<String> {
     list.extend(FIGHTERS.iter().filter_map(|f| f.portrait).map(roster::portrait));
     list.extend(WEAPONS.iter().map(|w| w.set).chain([roster::COMMON]).map(roster::motions));
     let rest = WEAPONS.iter().map(|w| w.file).chain(roster::SWING);
-    let rest = rest.chain([roster::HIT, roster::KILL, roster::PARRY, roster::SELECT, roster::TITLE]);
+    let rest =
+        rest.chain([roster::HIT, roster::KILL, roster::PARRY, roster::SELECT, roster::TITLE]).chain(roster::PAGES);
     let tracks = roster::MUSIC.into_iter().chain([roster::MENU_MUSIC]).filter(|_| music);
     list.extend(rest.chain(tracks).map(str::to_owned));
     list
@@ -66,6 +68,9 @@ impl PakBuilder for BushidoBlade2 {
         // The converter writes from several threads; Pak::take then adds the files in a fixed order.
         let made = job.folder(game);
         pack(&job.ctx(&made), data, &Wanted { clip: &roster::uses, file: &|path| list.contains(path) })?;
+        for (path, png) in roster::PAGES.iter().zip(sheets::pages(data)?) {
+            job.ctx(&made).out.write(path, &png)?;
+        }
         for path in &list {
             ensure!(job.ctx(&made).out.exists(path), "the disc has no {path}");
         }

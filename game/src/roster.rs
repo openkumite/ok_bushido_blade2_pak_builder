@@ -268,6 +268,78 @@ pub const AIRS: [Air; 32] = [
     air([0xffe4d1, 0x18324e], [0x785fd7, 0x372f70], [629, 3608], 0x000010),
 ];
 
+/// A name of the original's pages: its list in the disc's SEL.BIN, its corner on a screen of 640 x 240, and what it is for.
+pub struct Cell {
+    pub list: usize,
+    pub at: [f32; 2],
+    /// Its place in `ARENAS`, or in `FIGHTERS`; an outfit for a second one follows.
+    pub id: usize,
+}
+const fn cell(list: usize, x: u16, y: u16, id: usize) -> Cell {
+    Cell { list, at: [x as f32, y as f32], id }
+}
+/// The select screen's columns.
+#[rustfmt::skip]
+pub const GRID: [[Cell; 5]; 4] = [
+    [cell(0x4e4, 0x66, 0x80, 0), cell(0x4f8, 0x66, 0x90, 4), cell(0x50c, 0x66, 0xa0, 2), cell(0x520, 0x66, 0xb0, 6), cell(0x534, 0x66, 0xc0, 7)],
+    [cell(0x548, 0xda, 0x80, 12), cell(0x55c, 0xda, 0x90, 10), cell(0x570, 0xda, 0xa0, 11), cell(0x584, 0xda, 0xb0, 9), cell(0x598, 0xda, 0xc0, 8)],
+    [cell(0x5ac, 0x162, 0x80, 13), cell(0x5c8, 0x162, 0x90, 15), cell(0x5dc, 0x162, 0xa0, 17), cell(0x5f0, 0x162, 0xb0, 22), cell(0x604, 0x162, 0xc0, 25)],
+    [cell(0x620, 0x1d6, 0x80, 23), cell(0x634, 0x1d6, 0x90, 19), cell(0x648, 0x1d6, 0xa0, 24), cell(0x664, 0x1d6, 0xb0, 21), cell(0x680, 0x1d6, 0xc0, 20)],
+];
+/// Those the original does not let one choose.
+pub const OTHERS: std::ops::Range<usize> = 26..37;
+/// The three maps, down the left column and then down the right one.
+#[rustfmt::skip]
+pub const MAPS: [[Cell; 6]; 3] = [
+    [cell(0x9f4, 0x9a, 0x84, 23), cell(0xa10, 0x86, 0x98, 31), cell(0x9d8, 0xa4, 0xac, 22), cell(0x998, 0x164, 0x84, 11), cell(0x97c, 0x17c, 0x98, 10), cell(0x9bc, 0x175, 0xac, 18)],
+    [cell(0xabc, 0x89, 0x84, 29), cell(0xae0, 0x7b, 0x98, 30), cell(0xa34, 0x87, 0xac, 9), cell(0xa7c, 0x16e, 0x84, 24), cell(0xa98, 0x156, 0x98, 25), cell(0xa58, 0x163, 0xac, 7)],
+    [cell(0xb68, 0x7e, 0x84, 27), cell(0xb44, 0x91, 0x98, 15), cell(0xba8, 0xb1, 0xac, 26), cell(0xb04, 0x163, 0x84, 1), cell(0xb28, 0x16d, 0x98, 13), cell(0xb8c, 0x16b, 0xac, 16)],
+];
+/// The story's arenas, which the original does not let one choose: more maps of six.
+pub const STORY: [usize; 14] = [0, 2, 3, 4, 5, 6, 8, 12, 14, 17, 19, 20, 21, 28];
+
+/// A weapon's name (a row) and picture (a corner) in the sheet, in the order of `WEAPONS`.
+pub struct Arms {
+    pub word: usize,
+    pub picture: [usize; 2],
+}
+const fn arms(word: usize, u: usize, v: usize) -> Arms {
+    Arms { word, picture: [u, v] }
+}
+pub const ARMS: [Arms; 6] = [
+    arms(2, 0x70, 0xb4),
+    arms(1, 0x70, 0x68),
+    arms(3, 0xa0, 0x68),
+    arms(4, 0xd0, 0x68),
+    arms(0, 0xd0, 0xb4),
+    arms(5, 0xa0, 0xb4),
+];
+
+/// A line of the top menu: its row in the sheet of MOD.BIN, and the lists of its picture, its sign and its motto.
+pub struct Mode {
+    pub word: usize,
+    pub picture: usize,
+    pub sign: usize,
+    pub line: Option<usize>,
+}
+/// Vs. CPU, Vs., Group Battle and Link, whose motto is about two players only.
+pub const MODES: [Mode; 4] = [
+    Mode { word: 1, picture: 0xde4, sign: 0x1238, line: Some(0xf44) },
+    Mode { word: 3, picture: 0xe3c, sign: 0x128c, line: Some(0xf9c) },
+    Mode { word: 4, picture: 0xe68, sign: 0x1254, line: Some(0xfc8) },
+    Mode { word: 5, picture: 0xe94, sign: 0x12c4, line: None },
+];
+/// The pages' pictures, which the builder draws from the disc's sheets (sheets.rs).
+pub const PAGES: [&str; 7] = [
+    "images/pages/sky.png",
+    "images/pages/room.png",
+    "images/pages/scroll.png",
+    "images/pages/map.png",
+    "images/pages/words.png",
+    "images/pages/parts.png",
+    "images/pages/menu.png",
+];
+
 pub const MENU_MUSIC: &str = "ost/BB2_M1_00.flac";
 /// The disc does not say which track belongs to which arena: they take turns.
 pub const MUSIC: [&str; 8] = [

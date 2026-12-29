@@ -1,4 +1,4 @@
-//! The 3D picture: one arena, two fighters and their weapons are loaded at a time.
+//! The 3D picture: one arena, up to four fighters and their weapons are loaded at a time.
 use crate::{
     fight::{Action, Fight, Phase, Player, Shown},
     model::{Model, Moment, Motions, Place, WEAPON},
@@ -11,9 +11,9 @@ use kumite_sdk::scene::{self, Light, Scene, Shadow};
 /// The arena, then each player's fighter and weapon.
 #[derive(Default)]
 pub struct View {
-    models: [Option<Model>; 5],
-    /// Each player's weapon, then what all share.
-    motions: [Option<Motions>; 3],
+    models: [Option<Model>; 9],
+    /// Of the weapons in use, and what all share.
+    motions: Vec<Motions>,
 }
 
 /// The clip that shows an action, whether it is one that all weapons share, and its speed.
@@ -53,15 +53,15 @@ impl View {
         let weapon = &WEAPONS[p.weapon];
         self.load(side * 2 + 1, &roster::model(id), None)?;
         self.load(side * 2 + 2, weapon.file, None)?;
-        for (slot, set) in [(side, weapon.set), (2, COMMON)] {
-            let file = roster::motions(set);
-            if self.motions[slot].as_ref().is_none_or(|m| m.file != file) {
-                self.motions[slot] = Some(Motions::load(&file)?);
+        let files = [weapon.set, COMMON].map(roster::motions);
+        for file in &files {
+            if self.motions.iter().all(|m| m.file != *file) {
+                self.motions.push(Motions::load(file)?);
             }
         }
         let moment = |s: Shown| -> Result<Moment> {
             let (clip, common, speed) = clip(p.weapon, s);
-            let motions = self.motions[if common { 2 } else { side }].as_ref().context("no motions")?;
+            let motions = self.motions.iter().find(|m| m.file == files[usize::from(common)]).context("no motions")?;
             let looped = matches!(s.action, Action::Idle | Action::Walk(_));
             Ok(Moment { motions, clip, seconds: f32::from(s.frame) / 60. * speed, looped })
         };
@@ -72,11 +72,11 @@ impl View {
         let model = |slot: usize| self.models[slot].as_ref().context("no model");
         let body = model(side * 2 + 1)?;
         let bones = body.bones(moment(p.shown())?, from)?;
-        body.pose(place, &bones)?;
-        model(side * 2 + 2)?.pose(place, &bones[WEAPON..])
+        body.pose(place, &bones, [0., 0.07, 0.13][usize::from(p.wounds.min(2))])?;
+        model(side * 2 + 2)?.pose(place, &bones[WEAPON..], 0.)
     }
 
-    fn show(&self, arena: usize, eye: Vec3, aim: Vec3, around: Option<[Vec2; 2]>, tick: u32) -> Scene {
+    fn show(&self, arena: usize, eye: Vec3, aim: Vec3, (fighters, around): (usize, [Vec2; 2]), tick: u32) -> Scene {
         let mut s = Scene::new(eye.into(), aim.into(), 0.64);
         let air = &AIRS[arena];
         let [_, r, g, b] = air.sky.to_be_bytes();
@@ -86,59 +86,74 @@ impl View {
         let toward = air.toward();
         s.ambient = ambient;
         s.lights[0] = Light { toward, color: lamp };
-        s.shadow = around.map(|at| Shadow { toward, floor: 0., alpha: 0.55, around: at.map(|p| [p.x, 0., p.y]) });
-        for m in self.models.iter().take(if around.is_some() { 5 } else { 1 }).flatten() {
+        s.shadow = Some(Shadow { toward, floor: 0., alpha: 0.55, around: around.map(|p| [p.x, 0., p.y]) });
+        for m in self.models.iter().take(1 + 2 * fighters).flatten() {
             s.meshes.extend(m.meshes());
         }
         s
     }
 
-    /// `front`: both fighters turn to the camera, for the selection.
-    pub fn fight(&mut self, f: &Fight, arena: usize, ids: [usize; 2], aspect: f32, front: bool) -> Result<()> {
+    /// The scene shown, for what is written over it.
+    pub fn fight(&mut self, f: &Fight, arena: usize, ids: &[usize], aspect: f32) -> Result<Scene> {
         self.arena(arena)?;
-        let right = f.right();
-        let mut players = f.players;
-        if front {
-            for p in &mut players {
-                p.facing = right.perp();
-                // The first stance hides the face behind the arms.
-                p.stance = 1;
-            }
-        }
-        for (i, p) in players.iter().enumerate() {
+        // A motion set that nobody uses any more.
+        let used = |m: &Motions| {
+            let sets = f.players.iter().map(|p| WEAPONS[p.weapon].set).chain([COMMON]);
+            sets.map(roster::motions).any(|file| file == m.file)
+        };
+        self.motions.retain(used);
+        for (i, p) in f.players.iter().enumerate() {
             self.fighter(i, ids[i], p)?;
         }
-        let at = players.map(|p| p.pos);
-        let mid = (at[0] + at[1]) * 0.5;
-        let gap = at[0].distance(at[1]);
+        let right = f.right();
+        let near = right.perp();
+        let ends = |way: Vec2| {
+            let along = f.players.iter().map(|p| p.pos.dot(way));
+            [along.clone().fold(f32::MAX, f32::min), along.fold(f32::MIN, f32::max)]
+        };
+        let ([left, far_right], [back, front]) = (ends(right), ends(near));
+        let mid = right * (left + far_right) * 0.5 + near * (back + front) * 0.5;
+        let (wide, deep) = (far_right - left, (front - back) * 0.5);
         let intro = match f.phase {
-            Phase::Ready(n) if !front => (f32::from(n) / 90.).powi(2),
+            Phase::Ready(n) => (f32::from(n) / 90.).powi(2),
             _ => 0.,
         };
-        let distance = ((gap + 2.2) / (aspect * 0.66)).max(4.2) + intro;
-        let to_eye = Vec2::from_angle(intro * 0.6).rotate(right.perp());
+        // From farther off a wall would soon be in the way: the picture is wider instead.
+        let wish = ((wide + 2.2) / (aspect * 0.66)).max(4.2);
+        let far = wish.min(5.5);
+        let distance = far + deep + intro;
+        let to_eye = Vec2::from_angle(intro * 0.6).rotate(near);
         let eye = mid + to_eye * distance;
-        let mut scene =
-            self.show(arena, Vec3::new(eye.x, 1.45 + intro, eye.y), Vec3::new(mid.x, 1.12, mid.y), Some(at), f.ticks);
-        // Not the walls between the camera and the fighters. The floor in the picture begins farther than 3 m.
-        scene.clip[0] = (distance - 1.3).min(3.);
+        // From higher up when some stand behind others.
+        let high = 1.45 + intro + deep * 0.7;
+        let corner = right * wide * 0.5 + near * deep;
+        let around = (f.players.len(), [mid - corner, mid + corner]);
+        let mut scene = self.show(arena, Vec3::new(eye.x, high, eye.y), Vec3::new(mid.x, 1.12, mid.y), around, f.ticks);
+        scene.fov = 2. * ((scene.fov * 0.5).tan() * wish / far).atan();
+        // Not the walls between the camera and the fighters. The floor stays: this is where the picture's lower
+        // edge meets it, and a little less.
+        let half = scene.fov * 0.5;
+        let floor = high * half.cos() / (((high - 1.12) / distance).atan() + half).sin();
+        scene.clip[0] = (distance - deep - 1.3).min(floor * 0.85);
         if let Some((p, parried, age)) = f.spark {
             let light = Vec3::from(if parried { [1., 0.9, 0.6] } else { [1., 0.15, 0.1] });
             let fade = (1. - f32::from(age) / 10.).max(0.);
             scene.flash = Some(((light * fade * fade * 2.).into(), [p.x, 1.2, p.y]));
             scene.flash_radius = 1.2;
         }
-        scene::show(Some(scene));
-        Ok(())
+        scene::show(Some(scene.clone()));
+        Ok(scene)
     }
+}
 
-    /// The arena alone, from a camera that goes round it.
-    pub fn tour(&mut self, arena: usize, tick: u32) -> Result<()> {
-        self.arena(arena)?;
-        // From inside, as some arenas have walls all around.
-        let way = Vec2::from_angle(tick as f32 * 0.004 + 1.) * ARENAS[arena].radius * 0.9;
-        let scene = self.show(arena, Vec3::new(way.x, 2., way.y), Vec3::new(-way.x, 0.9, -way.y), None, tick);
-        scene::show(Some(scene));
-        Ok(())
-    }
+/// Where a place of the scene is in a window of this size.
+pub fn project(scene: &Scene, place: Vec3, [w, h]: [f32; 2]) -> Option<Vec2> {
+    let eye = Vec3::from(scene.eye);
+    let ahead = (Vec3::from(scene.target) - eye).normalize_or(Vec3::Z);
+    let right = ahead.cross(Vec3::Y).normalize_or(Vec3::X);
+    let spot = place - eye;
+    let depth = spot.dot(ahead);
+    let k = 0.5 * h / (depth * (scene.fov * 0.5).tan());
+    let up = right.cross(ahead);
+    (depth > 0.1).then(|| Vec2::new(w, h) * 0.5 + Vec2::new(spot.dot(right), -spot.dot(up)) * k)
 }

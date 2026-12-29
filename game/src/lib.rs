@@ -220,7 +220,7 @@ impl Duel {
         match self.page {
             Page::Title => {
                 c.rect([-2000., -2000., 5000., 5000.], [0, 0, 0, 110]);
-                c.part(TITLE, [240., 60., 480., 270.], [0., 0.125, 1., 0.875], WHITE);
+                c.part(TITLE, [240., 90., 480., 226.8], [0., 0.125, 1., 0.755], WHITE);
                 for (i, name) in MODES.iter().enumerate() {
                     let y = 400. + 46. * i as f32;
                     c.rect([330., y - 19., 300., 38.], if i == self.mode { RED } else { SHADE });

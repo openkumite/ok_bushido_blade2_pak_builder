@@ -79,13 +79,15 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bushido_blade2_pak"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "glam",
  "gltf",
  "image",
  "kumite_sdk",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -715,13 +717,14 @@ dependencies = [
 
 [[package]]
 name = "ok_bushido_blade2_pak_builder"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "kumite_pak",
  "ok_bushido_blade2_converter",
  "ok_converter_common",
  "ok_pak_common",
+ "png",
  "tempfile",
 ]
 

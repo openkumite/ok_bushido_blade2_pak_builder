@@ -15,6 +15,8 @@ anyhow.workspace = true
 glam = { version = "=0.34.3", features = ["libm", "scalar-math"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "KHR_materials_unlit"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 kumite_sdk = { git = "https://github.com/openkumite/openkumite", branch = "main" }
 
 [lints]

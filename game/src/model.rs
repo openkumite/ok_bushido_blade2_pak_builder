@@ -313,8 +313,8 @@ impl Model {
         Ok(world)
     }
 
-    /// A fighter on its bones, or a weapon on the first one.
-    pub fn pose(&self, place: Mat4, bones: &[Mat4]) -> Result<()> {
+    /// A fighter on its bones, or a weapon on the first one. `blood`: the share of its corners that are red.
+    pub fn pose(&self, place: Mat4, bones: &[Mat4], blood: f32) -> Result<()> {
         let matrices: Vec<Mat4> = if self.skin.is_empty() {
             bones.iter().take(1).map(|b| place * *b).collect()
         } else {
@@ -330,7 +330,12 @@ impl Model {
                     let m = if w >= 1. { matrices[a] } else { matrices[a] * w + matrices[b] * (1. - w) };
                     let [x, y, z, _] = v.normal;
                     let normal = m.transform_vector3(Vec3::new(x, y, z)).normalize_or(Vec3::Y);
-                    Vertex { pos: m.transform_point3(v.pos.into()).into(), normal: normal.extend(0.).into(), ..*v }
+                    // Corners at one place are red together.
+                    let spot = v.pos.iter().fold(7u32, |h, p| (h ^ (p * 200.) as i32 as u32).wrapping_mul(16_777_619));
+                    let red = ((spot >> 12) % 100) as f32 >= 100. - blood * 100.;
+                    let color = if red { [0.75, 0.05, 0.04, 1.] } else { v.color };
+                    let pos = m.transform_point3(v.pos.into()).into();
+                    Vertex { pos, normal: normal.extend(0.).into(), color, ..*v }
                 })
                 .collect();
             ensure!(scene::mesh_move(p.mesh, &moved), "cannot pose {}", self.file);

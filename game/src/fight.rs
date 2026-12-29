@@ -1,4 +1,4 @@
-//! The duel at 60 ticks a second. The rules are this game's own: the disc's are not decoded.
+//! The fight at 60 ticks a second, of two to four. The rules are this game's own: the disc's are not decoded.
 //! The ground is a disc around the origin.
 use crate::roster::{DEATHS, Strike, WEAPONS};
 use glam::Vec2;
@@ -69,6 +69,8 @@ pub struct Player {
     pub frame: u16,
     /// What it did before, for the renderer to blend from.
     pub previous: Shown,
+    /// Whom it faces.
+    pub target: usize,
     push: Vec2,
     drift: Vec2,
     landed: bool,
@@ -88,6 +90,7 @@ impl Player {
             action: Action::Idle,
             frame: 0,
             previous: Shown { action: Action::Idle, stance: 0, frame: 0 },
+            target: 0,
             push: Vec2::ZERO,
             drift: Vec2::ZERO,
             landed: false,
@@ -118,8 +121,8 @@ impl Player {
         self.wounds >= DEADLY
     }
 
-    /// `right` is the screen's right, from the first fighter to the second. `side`: 1 for the first, -1 for the second.
-    fn act(&mut self, pad: u16, right: Vec2, side: f32) {
+    /// `right` is the screen's right, `aim` the way to its target.
+    fn act(&mut self, pad: u16, right: Vec2, aim: Vec2) {
         self.frame += 1;
         self.pos += self.push;
         self.push *= 0.85;
@@ -163,7 +166,7 @@ impl Player {
             Action::Win => return,
             _ => {}
         }
-        self.facing = right * side;
+        self.facing = aim;
         let axis = |plus, minus| f32::from(u8::from(pad & plus != 0)) - f32::from(u8::from(pad & minus != 0));
         // Up is away from the camera, which looks along the screen's right turned by a quarter.
         let go = right * axis(RIGHT, LEFT) - right.perp() * axis(UP, DOWN);
@@ -214,53 +217,123 @@ pub enum Event {
 }
 
 pub struct Fight {
-    pub players: [Player; 2],
-    pub wins: [u8; 2],
+    pub players: Vec<Player>,
+    /// Two against two: the first and the third against the others.
+    pub teams: bool,
+    /// Of each side.
+    pub wins: Vec<u8>,
     pub phase: Phase,
     /// Where the last blow was, whether it was parried, and how long ago.
     pub spark: Option<(Vec2, bool, u8)>,
     pub ticks: u32,
     radius: f32,
     freeze: u8,
-    cpu: Option<Cpu>,
+    /// Those that no human plays.
+    cpus: Vec<Option<Cpu>>,
+}
+
+/// The directions of a pad that point this way on the screen.
+fn toward(way: Vec2, right: Vec2) -> u16 {
+    let (across, up) = (way.dot(right), -way.dot(right.perp()));
+    let axis = |v: f32, plus, minus| match v {
+        v if v > 0.38 => plus,
+        v if v < -0.38 => minus,
+        _ => 0,
+    };
+    axis(across, RIGHT, LEFT) | axis(up, UP, DOWN)
 }
 
 impl Fight {
-    pub fn new(weapons: [usize; 2], radius: f32, cpu: bool) -> Self {
+    /// The computer plays all from number `humans` on. `teams` is for four.
+    pub fn new(weapons: &[usize], teams: bool, radius: f32, humans: usize, seed: u32) -> Self {
+        let teams = teams && weapons.len() == 4;
+        let cpu = |i: usize| Cpu { seed: seed ^ (1998 + 7919 * (i as u32 - 1)), wait: 0, pad: 0 };
         let mut fight = Self {
-            players: weapons.map(|w| Player::new(w, Vec2::ZERO, Vec2::X)),
-            wins: [0; 2],
+            players: weapons.iter().map(|w| Player::new(*w, Vec2::ZERO, Vec2::X)).collect(),
+            teams,
+            wins: vec![0; if teams { 2 } else { weapons.len() }],
             phase: Phase::Ready(READY),
             spark: None,
             ticks: 0,
             radius,
             freeze: 0,
-            cpu: cpu.then(Cpu::default),
+            cpus: (0..weapons.len()).map(|i| (i >= humans.max(1)).then(|| cpu(i))).collect(),
         };
         fight.round();
         fight
     }
+    pub fn side(&self, i: usize) -> usize {
+        if self.teams { i % 2 } else { i }
+    }
+    pub fn duel(&self) -> bool {
+        self.players.len() == 2
+    }
     fn round(&mut self) {
-        for (p, side) in self.players.iter_mut().zip([1., -1.]) {
-            *p = Player::new(p.weapon, Vec2::X * side * -1.7, Vec2::X * side);
+        let count = self.players.len();
+        for i in 0..count {
+            let pos = if self.duel() || self.teams {
+                let line = if self.teams { i as f32 / 2. } else { 0.5 };
+                Vec2::new([-1.7, 1.7][i % 2], (line.floor() * 2. - 1.) * if self.teams { 1. } else { 0. })
+            } else {
+                -Vec2::from_angle(std::f32::consts::TAU * i as f32 / count as f32) * 2.2
+            };
+            self.players[i] = Player::new(self.players[i].weapon, pos, -pos.normalize_or(Vec2::X));
+        }
+        for i in 0..count {
+            // Not the last round's.
+            self.players[i].target = i;
+            self.aim(i);
+            self.players[i].facing = self.way(i);
         }
         (self.phase, self.spark, self.freeze) = (Phase::Ready(READY), None, 0);
     }
+    /// The screen's right. A duel is seen from the side; for more the camera does not turn.
     pub fn right(&self) -> Vec2 {
-        (self.players[1].pos - self.players[0].pos).normalize_or(Vec2::X)
+        if self.duel() { (self.players[1].pos - self.players[0].pos).normalize_or(Vec2::X) } else { Vec2::X }
     }
-    /// The match's winner.
+    /// The way to a fighter's target.
+    fn way(&self, i: usize) -> Vec2 {
+        let p = &self.players[i];
+        (self.players[p.target].pos - p.pos).normalize_or(p.facing)
+    }
+    /// The nearest living opponent, but only one much nearer than the last is worth a turn.
+    fn aim(&mut self, i: usize) {
+        let me = self.players[i].pos;
+        let far = |j: usize| self.players[j].pos.distance(me);
+        let foe = |j: usize| self.side(j) != self.side(i);
+        let nearest = (0..self.players.len())
+            .filter(|&j| foe(j) && !self.players[j].dead())
+            .min_by(|&a, &b| far(a).total_cmp(&far(b)));
+        let old = self.players[i].target;
+        if let Some(j) = nearest
+            && (!foe(old) || self.players[old].dead() || far(j) < far(old) * 0.7)
+        {
+            self.players[i].target = j;
+        }
+    }
+    /// The match's winner, a side.
     pub fn winner(&self) -> Option<usize> {
         self.wins.iter().position(|&w| w == GOAL)
     }
+    /// All that has to be the same on every computer.
+    pub fn hash(&self) -> u32 {
+        let mut h = self.ticks ^ self.wins.iter().fold(0, |h, w| h * 4 + u32::from(*w));
+        for p in &self.players {
+            for v in [p.pos.x.to_bits(), p.pos.y.to_bits(), u32::from(p.frame), u32::from(p.wounds), p.stance as u32] {
+                h = (h ^ v).wrapping_mul(16_777_619);
+            }
+        }
+        h
+    }
 
-    pub fn tick(&mut self, mut pads: [u16; 2]) -> Option<Event> {
+    pub fn tick(&mut self, pads: &[u16]) -> Option<Event> {
         self.ticks += 1;
         self.spark = self.spark.and_then(|(at, parried, age)| (age < 14).then_some((at, parried, age + 1)));
         if self.freeze > 0 {
             self.freeze -= 1;
             return None;
         }
+        let count = self.players.len();
         match self.phase {
             Phase::Ready(n) => {
                 self.players.iter_mut().for_each(|p| p.frame += 1);
@@ -269,14 +342,16 @@ impl Fight {
             }
             Phase::Over(n) => {
                 let right = self.right();
-                let dead = self.players.map(|p| p.dead());
-                let near = self.players[0].pos.distance(self.players[1].pos) < 2.;
-                for (i, (p, side)) in self.players.iter_mut().zip([1., -1.]).enumerate() {
-                    // The winner makes room for the body.
-                    let back = dead[1 - i] && near && n < 80;
+                let before = self.players.clone();
+                for i in 0..count {
+                    let aim = self.way(i);
+                    let p = &mut self.players[i];
+                    // The winners make room for a body.
+                    let body = before.iter().filter(|b| b.dead()).map(|b| p.pos - b.pos).find(|gap| gap.length() < 2.);
                     // The step is a new press each time.
                     let step = if matches!(p.action, Action::Walk(_)) { TAG } else { 0 };
-                    p.act(if back { [LEFT, RIGHT][i] | step } else { 0 }, right, side);
+                    let pad = body.filter(|_| n < 80).map_or(0, |gap| toward(gap.normalize_or(-aim), right) | step);
+                    p.act(pad, right, aim);
                     if n == 100 && !p.dead() {
                         p.start(Action::Win);
                     }
@@ -290,21 +365,36 @@ impl Fight {
             }
             Phase::Fight => {}
         }
-        if let Some(cpu) = &mut self.cpu {
-            pads[1] = cpu.pad(&self.players);
-        }
         let right = self.right();
-        for ((p, pad), side) in self.players.iter_mut().zip(pads).zip([1., -1.]) {
-            p.act(pad, right, side);
+        for i in 0..count {
+            self.aim(i);
+        }
+        let mut given: Vec<u16> = (0..count).map(|i| pads.get(i).copied().unwrap_or(0)).collect();
+        for i in 0..count {
+            let (me, aim) = (self.players[i], self.way(i));
+            let you = self.players[me.target];
+            if let Some(cpu) = self.cpus[i].as_mut().filter(|_| !me.dead()) {
+                let pad = cpu.pad(&you, &me);
+                let axis = |plus, minus| f32::from(u8::from(pad & plus != 0)) - f32::from(u8::from(pad & minus != 0));
+                let way = aim * axis(LEFT, RIGHT) + aim.perp() * axis(UP, DOWN);
+                given[i] = pad & !(UP | DOWN | LEFT | RIGHT) | toward(way.normalize_or_zero(), right);
+            }
+        }
+        let ways: Vec<Vec2> = (0..count).map(|i| self.way(i)).collect();
+        for ((p, pad), aim) in self.players.iter_mut().zip(given).zip(ways) {
+            p.act(pad, right, aim);
         }
         self.space();
         let event = self.contacts();
-        let dead = self.players.map(|p| p.dead());
-        if dead != [false; 2] {
+        let mut living: Vec<usize> = (0..count).filter(|&i| !self.players[i].dead()).map(|i| self.side(i)).collect();
+        living.dedup();
+        living.sort_unstable();
+        living.dedup();
+        if living.len() < 2 {
             self.phase = Phase::Over(0);
-            // When both fall nobody has won.
-            for i in 0..2 {
-                self.wins[i] += u8::from(!dead[i]);
+            // When the last ones fall together nobody has won.
+            if let Some(&side) = living.first() {
+                self.wins[side] += 1;
             }
         }
         event.or_else(|| {
@@ -316,50 +406,67 @@ impl Fight {
     }
 
     fn space(&mut self) {
-        let right = self.right();
-        let [a, b] = &mut self.players;
-        let push = (BODY - a.pos.distance(b.pos)).max(0.);
-        // Only the living give way to a body on the ground.
-        let share = match (a.dead(), b.dead()) {
-            (false, false) => [0.5, 0.5],
-            (dead, other) => [f32::from(u8::from(!dead)), f32::from(u8::from(!other))],
-        };
-        a.pos -= right * push * share[0];
-        b.pos += right * push * share[1];
-        for p in [a, b] {
+        for i in 0..self.players.len() {
+            for j in i + 1..self.players.len() {
+                let (a, b) = (self.players[i], self.players[j]);
+                let push = (BODY - a.pos.distance(b.pos)).max(0.);
+                if push == 0. {
+                    continue;
+                }
+                let apart = (b.pos - a.pos).normalize_or(Vec2::X);
+                // Only the living give way to a body on the ground.
+                let share = match (a.dead(), b.dead()) {
+                    (false, false) => [0.5, 0.5],
+                    (dead, other) => [f32::from(u8::from(!dead)), f32::from(u8::from(!other))],
+                };
+                self.players[i].pos -= apart * push * share[0];
+                self.players[j].pos += apart * push * share[1];
+            }
+        }
+        for p in &mut self.players {
             p.pos = p.pos.clamp_length_max(self.radius);
         }
     }
 
-    /// Both strikes are judged on the same state, so that two can kill each other.
+    /// All strikes are judged on the same state, so that two can kill each other.
     fn contacts(&mut self) -> Option<Event> {
-        let before = self.players;
+        let before = self.players.clone();
         let mut event = None;
-        for i in 0..2 {
-            let (a, b) = (&before[i], &before[1 - i]);
+        for (i, a) in before.iter().enumerate() {
             let (Some(s), Action::Strike(n)) = (a.strike(), a.action) else { continue };
-            let gap = b.pos - a.pos;
-            let near = gap.length() <= s.reach + SKIN && gap.dot(a.facing) > 0. && a.facing.perp_dot(gap).abs() < WIDTH;
-            if a.landed || !(s.hit * 2..s.hit * 2 + 4).contains(&a.frame) || !near || b.dead() {
+            if a.landed || !(s.hit * 2..s.hit * 2 + 4).contains(&a.frame) {
                 continue;
             }
+            let far = |j: usize| before[j].pos.distance(a.pos);
+            let near = |j: usize| {
+                let gap = before[j].pos - a.pos;
+                gap.length() <= s.reach + SKIN && gap.dot(a.facing) > 0. && a.facing.perp_dot(gap).abs() < WIDTH
+            };
+            let hit = (0..before.len())
+                .filter(|&j| self.side(j) != self.side(i) && !before[j].dead() && near(j))
+                .min_by(|&x, &y| far(x).total_cmp(&far(y)));
+            let Some(j) = hit else { continue };
+            let b = &before[j];
             self.players[i].landed = true;
-            let parried = b.action == Action::Parry && b.frame <= PARRY[0];
+            // Nobody parries what comes from behind.
+            let parried = b.action == Action::Parry && b.frame <= PARRY[0] && b.facing.dot(a.facing) < 0.;
             self.spark = Some((b.pos - a.facing * 0.3, parried, 0));
             if parried {
                 self.freeze = 6;
                 self.players[i].start(Action::Repelled);
                 self.players[i].push = -a.facing * 0.03;
-                self.players[1 - i].start(Action::Idle);
+                self.players[j].start(Action::Idle);
                 event = Some(Event::Parry);
                 continue;
             }
-            let stance = a.stance;
-            let b = &mut self.players[1 - i];
+            let b = &mut self.players[j];
+            if b.dead() {
+                continue; // by another's strike, just now
+            }
             b.wounds = (b.wounds + 1 + n as u8).min(DEADLY);
             b.queued = None;
             if b.dead() {
-                b.start(Action::Dead(stance));
+                b.start(Action::Dead(a.stance));
                 self.freeze = 12;
                 event = Some(Event::Kill);
             } else {
@@ -379,17 +486,13 @@ struct Cpu {
     wait: u8,
     pad: u16,
 }
-impl Default for Cpu {
-    fn default() -> Self {
-        Self { seed: 1998, wait: 0, pad: 0 }
-    }
-}
 impl Cpu {
     fn roll(&mut self) -> u32 {
         self.seed = self.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         (self.seed >> 16) % 100
     }
-    fn pad(&mut self, [you, me]: &[Player; 2]) -> u16 {
+    /// Left is to its opponent, right away, and up and down around.
+    fn pad(&mut self, you: &Player, me: &Player) -> u16 {
         let gap = you.pos.distance(me.pos);
         // The last moment that a parry is ready for the blade.
         if you.strike().is_some_and(|s| you.frame + 10 == s.hit * 2 && gap < s.reach + 0.8) && self.roll() < 45 {

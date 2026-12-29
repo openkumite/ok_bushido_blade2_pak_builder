@@ -1,7 +1,7 @@
 //! The rules, without a disc.
 use crate::{
     fight::*,
-    roster::{WEAPONS, uses},
+    roster::{AIRS, Air, WEAPONS, uses},
 };
 use glam::Vec2;
 use kumite_sdk::button::*;
@@ -135,4 +135,13 @@ fn only_the_clips_of_the_tables_are_kept() {
     ] {
         assert_eq!(uses(name), used, "{name}");
     }
+}
+
+#[test]
+fn every_lamp_shines_from_above() {
+    for (i, air) in AIRS.iter().enumerate() {
+        let [x, y, z] = air.toward();
+        assert!(y > 0.3 && (x * x + y * y + z * z - 1.).abs() < 0.001, "arena {i}: {x} {y} {z}");
+    }
+    assert_eq!(Air::color(0x804000), [1., 0.5, 0.]);
 }

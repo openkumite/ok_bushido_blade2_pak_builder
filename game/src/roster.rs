@@ -209,6 +209,65 @@ pub const ARENAS: [Arena; 32] = [
     arena("SHAINTO CEMETERY", -6.88, 0.0, 4.38, 5.2),
 ];
 
+/// An arena's light: the program's table at 0x80094e48. Colors are 0xRRGGBB, and 128 leaves a texture as it is.
+pub struct Air {
+    /// The lamp's color and the light from everywhere, for the fighters and for the arena.
+    pub fighters: [u32; 2],
+    pub arena: [u32; 2],
+    /// The lamp's turn and rise, 4096 a circle.
+    pub lamp: [i16; 2],
+    pub sky: u32,
+}
+const fn air(fighters: [u32; 2], arena: [u32; 2], lamp: [i16; 2], sky: u32) -> Air {
+    Air { fighters, arena, lamp, sky }
+}
+impl Air {
+    pub fn color(c: u32) -> [f32; 3] {
+        [c >> 16, c >> 8, c].map(|v| (v & 255) as f32 / 128.)
+    }
+    /// Towards the lamp, in the converter's axes: the matrix of 0x8004a1fc, with y and z the other way round.
+    pub fn toward(&self) -> [f32; 3] {
+        let [turn, rise] = self.lamp.map(|a| f32::from(a) * std::f32::consts::TAU / 4096.);
+        [-turn.sin() * rise.cos(), -rise.sin(), turn.cos() * rise.cos()]
+    }
+}
+/// In the order of `ARENAS`.
+#[rustfmt::skip]
+pub const AIRS: [Air; 32] = [
+    air([0x98a7b5, 0x5f5d71], [0x9a84a3, 0x302846], [3234, 3743], 0x000000),
+    air([0xdeded6, 0x1e1e14], [0x9ea9b7, 0x2b3049], [3072, 3338], 0x000008),
+    air([0x7fa9dc, 0x36394e], [0xb7a2e3, 0x1f2e46], [0, 3632], 0x000000),
+    air([0xdedeca, 0x262f32], [0xcf96ac, 0x1f2730], [3072, 3338], 0x000810),
+    air([0xeacd98, 0x18253b], [0x9cafcc, 0x243e64], [416, 3630], 0x000018),
+    air([0xebe8b3, 0x26274a], [0x8fb4d9, 0x1b2946], [522, 3386], 0x000010),
+    air([0xb1d8f2, 0x3b3c25], [0x70b2de, 0x3b4b5c], [2896, 3456], 0x000000),
+    air([0x8fc9ee, 0x312f26], [0x95bcd5, 0x2f261d], [416, 3328], 0x000008),
+    air([0xd2ddec, 0x353446], [0x8995d0, 0x1a2e46], [1540, 3456], 0x000000),
+    air([0xe2e1b5, 0x272730], [0x000151, 0x797894], [898, 3657], 0x101000),
+    air([0xe3e3c4, 0x173146], [0x4f729b, 0x576cad], [3780, 3456], 0x000000),
+    air([0xe1cca5, 0x282638], [0xb5b4d4, 0x283649], [713, 3686], 0x000810),
+    air([0x87c8e7, 0x3c2a1b], [0x4b9ef1, 0x566f90], [508, 3598], 0x080800),
+    air([0x8bb53a, 0x37426b], [0x76a7cf, 0x404b65], [674, 3264], 0x000010),
+    air([0xc8d99c, 0x233149], [0x36425c, 0x232c2b], [522, 3386], 0x000018),
+    air([0xe5d5c4, 0x1d3145], [0x67aaff, 0x5a6e7b], [2856, 3456], 0x000000),
+    air([0xc9bdab, 0x534d44], [0x72c4ff, 0x324a57], [1800, 3456], 0x000000),
+    air([0xdbd5b4, 0x2d344c], [0x4f9ce2, 0x1f2837], [2633, 3456], 0x000000),
+    air([0xd8d6ca, 0x303046], [0x6ba8db, 0x272b3b], [1472, 3456], 0x080810),
+    air([0xa5c8f6, 0x2d404c], [0x60b5de, 0x2d4458], [2608, 3456], 0x000810),
+    air([0xc5a4bb, 0x3b2448], [0xc275e4, 0x453a57], [2984, 3832], 0x080808),
+    air([0x9fd2f0, 0x443332], [0x5da6dc, 0x3f2a41], [1567, 3456], 0x080810),
+    air([0xdac29c, 0x392b24], [0x95c7c5, 0x23333c], [2440, 3456], 0x000008),
+    air([0xd7d5ba, 0x2b3360], [0x8eb4d2, 0x20429b], [0, 3663], 0x000000),
+    air([0xb9dae6, 0x312847], [0xb9a088, 0x6a3d86], [1852, 3264], 0x000000),
+    air([0x98c1e7, 0x212530], [0x9bbdd5, 0x273b4f], [2685, 3456], 0x081010),
+    air([0x86dafa, 0x31261b], [0x70d3f2, 0x2d3e4d], [1800, 3456], 0x000008),
+    air([0x85cfef, 0x3e3e48], [0x7cbfd7, 0x22384c], [1928, 3264], 0x000008),
+    air([0xe9d6c8, 0x323e40], [0x5db2da, 0x3b3131], [1294, 3633], 0x000008),
+    air([0xa3c8e7, 0x362f44], [0x71b6d6, 0x355169], [1275, 3761], 0x000000),
+    air([0xcbe7ef, 0x352f44], [0x71b6d6, 0x355169], [1296, 3264], 0x000008),
+    air([0xffe4d1, 0x18324e], [0x785fd7, 0x372f70], [629, 3608], 0x000010),
+];
+
 pub const MENU_MUSIC: &str = "ost/BB2_M1_00.flac";
 /// The disc does not say which track belongs to which arena: they take turns.
 pub const MUSIC: [&str; 8] = [

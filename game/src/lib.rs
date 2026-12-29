@@ -7,7 +7,7 @@ mod view;
 
 use anyhow::{Context, Result, ensure};
 use fight::{DEADLY, Event, Fight, GOAL, Phase};
-use kumite_sdk::{self as sdk, Align, Draw, Game, Input, Key, MusicFile, Row, SoundFile};
+use kumite_sdk::{self as sdk, Align, Draw, Game, Input, Key, MusicFile, Row, SoundFile, TouchButton, TouchPlace};
 use roster::{ARENAS, FIGHTERS, WEAPONS};
 
 const WHITE: [u8; 4] = [240, 240, 240, 255];
@@ -26,9 +26,24 @@ fn png(bytes: &[u8]) -> Result<image::RgbaImage> {
     Ok(image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8())
 }
 fn texture(id: u32, file: &str) -> Result<()> {
-    let im = png(&read(file)?)?;
+    let mut im = png(&read(file)?)?;
+    // The disc's pure black is see-through, but these pictures are whole: the title's letters are black ink.
+    im.pixels_mut().for_each(|p| p.0[3] = 255);
     ensure!(sdk::texture(id, [im.width(), im.height()], true, &im), "cannot show {file}");
     Ok(())
+}
+/// The on-screen pad: a pad's cross, circle, square, triangle and L1 are bits 0 to 4 here.
+fn touch_buttons() -> Vec<TouchButton> {
+    [
+        (TouchPlace::Left, "QUICK", 4),
+        (TouchPlace::Top, "HEAVY", 8),
+        (TouchPlace::Bottom, "STANCE", 1),
+        (TouchPlace::Right, "PARRY", 2),
+        (TouchPlace::TopLeft, "STEP", 16),
+        (TouchPlace::BottomRight, "STEP", 16),
+    ]
+    .map(|(place, label, buttons)| TouchButton { place, label: label.into(), buttons })
+    .into()
 }
 fn play(file: &str, volume: f32) {
     let path = format!("assets/{file}");
@@ -59,6 +74,8 @@ struct Duel {
     paused: bool,
     ticks: u32,
     track: &'static str,
+    /// Played on a screen: the hints name its buttons, not keys.
+    touch: bool,
 }
 
 impl Duel {
@@ -67,7 +84,8 @@ impl Duel {
         for n in FIGHTERS.iter().filter_map(|f| f.portrait) {
             texture(u32::from(n) + 1, &roster::portrait(n))?;
         }
-        sdk::touch_menu(true);
+        sdk::touch_pad(touch_buttons());
+        sdk::touch_menu(false);
         Ok(Self {
             view: Default::default(),
             page: Page::Title,
@@ -79,6 +97,7 @@ impl Duel {
             paused: false,
             ticks: 0,
             track: "",
+            touch: sdk::preferences().touch,
         })
     }
 
@@ -89,7 +108,6 @@ impl Duel {
         self.fight = Fight::new(self.picks.map(|p| p.1), ARENAS[self.arena].radius, self.mode == 0);
         sdk::share_keyboard(self.mode == 1 && matches!(page, Page::Select | Page::Battle));
         sdk::release_keys();
-        sdk::touch_menu(page != Page::Battle);
         sdk::duck(false);
         let track = roster::MUSIC[self.arena % roster::MUSIC.len()];
         self.music(if page == Page::Battle { track } else { roster::MENU_MUSIC });
@@ -134,7 +152,10 @@ impl Duel {
         if keys().any(|k| k == Key::Back) {
             return self.go(Page::Select);
         }
-        if over && matches!(self.fight.phase, Phase::Over(90..)) && keys().any(|k| k == Key::Start) {
+        if over
+            && matches!(self.fight.phase, Phase::Over(150..))
+            && keys().any(|k| matches!(k, Key::Start | Key::Button(0..4)))
+        {
             return self.go(Page::Battle);
         }
         let pause = !over && keys().any(|k| k == Key::Start);
@@ -195,11 +216,11 @@ impl Duel {
             Page::Title | Page::Arena => self.view.tour(self.arena, self.ticks)?,
             page => self.view.fight(&self.fight, self.arena, ids, aspect, page == Page::Select)?,
         }
-        let mut c = Canvas::new(size);
+        let mut c = Canvas::new(size, self.touch);
         match self.page {
             Page::Title => {
                 c.rect([-2000., -2000., 5000., 5000.], [0, 0, 0, 110]);
-                c.image(TITLE, [240., 20., 480., 360.], WHITE);
+                c.part(TITLE, [240., 60., 480., 270.], [0., 0.125, 1., 0.875], WHITE);
                 for (i, name) in MODES.iter().enumerate() {
                     let y = 400. + 46. * i as f32;
                     c.rect([330., y - 19., 300., 38.], if i == self.mode { RED } else { SHADE });
@@ -209,19 +230,19 @@ impl Duel {
             }
             Page::Select => {
                 c.header("CHOOSE YOUR FIGHTER AND WEAPON");
-                for (i, x) in [240., 720.].into_iter().enumerate() {
+                // Between the two halves of an on-screen pad.
+                for (i, x) in [366., 594.].into_iter().enumerate() {
                     let (id, weapon) = self.picks[i];
                     let f = &FIGHTERS[id];
                     let color = if self.ready[i] { GOLD } else { WHITE };
-                    c.rect([x - 200., 396., 400., 96.], SHADE);
+                    c.rect([x - 110., 396., 220., 96.], SHADE);
                     if let Some(n) = f.portrait {
-                        let at = if i == 0 { 40. } else { 792. };
-                        c.image(u32::from(n) + 1, [at, 326., 128., 64.], WHITE);
+                        c.image(u32::from(n) + 1, [x - 64., 326., 128., 64.], WHITE);
                     }
                     let who = if i == 1 && self.mode == 0 { "CPU".to_owned() } else { format!("PLAYER {}", i + 1) };
                     let who = if self.ready[i] { who + "   READY" } else { who };
                     c.text([x, 411.], 14., &who, color, Align::Center);
-                    c.text([x, 433.], 22., &format!("<  {}  >", f.name), color, Align::Center);
+                    c.text([x, 433.], 18., &format!("<  {}  >", f.name), color, Align::Center);
                     c.text([x, 454.], 13., f.outfit, WHITE, Align::Center);
                     c.text([x, 476.], 17., WEAPONS[weapon].name, color, Align::Center);
                 }
@@ -270,7 +291,16 @@ impl Duel {
         if self.paused {
             c.rect([-2000., -2000., 5000., 5000.], [0, 0, 0, 150]);
             c.text([480., 130.], 44., "PAUSED", WHITE, Align::Center);
-            for (i, line) in [
+            let touch = [
+                "QUICK: WOUNDS, AND TWO WOUNDS KILL",
+                "HEAVY: KILLS",
+                "STANCE: OTHER CUTS",
+                "PARRY: JUST BEFORE THE BLADE ARRIVES",
+                "STEP: IN THE HELD DIRECTION",
+                "UP / DOWN: AROUND THE OPPONENT",
+                "START: GO ON     SELECT: LEAVE",
+            ];
+            let keys = [
                 "1  QUICK CUT: WOUNDS, AND TWO WOUNDS KILL",
                 "2  HEAVY CUT: KILLS",
                 "3  NEXT STANCE, WITH OTHER CUTS",
@@ -278,11 +308,10 @@ impl Duel {
                 "L1 / R1 / KEY L  STEP IN THE HELD DIRECTION",
                 "UP / DOWN  AROUND THE OPPONENT",
                 "ENTER  GO ON            ESC  LEAVE",
-            ]
-            .iter()
-            .enumerate()
-            {
-                c.text([480., 205. + 34. * i as f32], 18., line, WHITE, Align::Center);
+            ];
+            let (lines, size) = if self.touch { (touch, 15.) } else { (keys, 18.) };
+            for (i, line) in lines.iter().enumerate() {
+                c.text([480., 205. + 34. * i as f32], size, line, WHITE, Align::Center);
             }
         } else if !line.is_empty() {
             c.text([482., 182.], 52., &line, [0, 0, 0, 220], Align::Center);
@@ -296,15 +325,16 @@ impl Duel {
 
 /// A 960 x 540 page in the middle of the window.
 struct Canvas {
+    touch: bool,
     scale: f32,
     corner: [f32; 2],
     list: Vec<Draw>,
 }
 
 impl Canvas {
-    fn new([w, h]: [f32; 2]) -> Self {
+    fn new([w, h]: [f32; 2], touch: bool) -> Self {
         let scale = (w / 960.).min(h / 540.);
-        Self { scale, corner: [(w - 960. * scale) * 0.5, (h - 540. * scale) * 0.5], list: vec![] }
+        Self { touch, scale, corner: [(w - 960. * scale) * 0.5, (h - 540. * scale) * 0.5], list: vec![] }
     }
     fn at(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] {
         let s = self.scale;
@@ -314,7 +344,10 @@ impl Canvas {
         self.list.push(Draw::Rect { at: self.at(at), round: 0., color });
     }
     fn image(&mut self, texture: u32, at: [f32; 4], tint: [u8; 4]) {
-        self.list.push(Draw::Image { texture, at: self.at(at), from: [0., 0., 1., 1.], tint });
+        self.part(texture, at, [0., 0., 1., 1.], tint);
+    }
+    fn part(&mut self, texture: u32, at: [f32; 4], from: [f32; 4], tint: [u8; 4]) {
+        self.list.push(Draw::Image { texture, at: self.at(at), from, tint });
     }
     fn text(&mut self, [x, y]: [f32; 2], size: f32, text: &str, color: [u8; 4], align: Align) {
         let [x, y, size, _] = self.at([x, y, size, 0.]);
@@ -334,7 +367,8 @@ impl Canvas {
     }
     fn footer(&mut self, text: &str) {
         self.rect([-2000., 502., 5000., 38.], SHADE);
-        self.text([480., 521.], 14., text, WHITE, Align::Center);
+        let text = if self.touch { text.replace("ENTER", "START").replace("ESC", "SELECT") } else { text.to_owned() };
+        self.text([480., 521.], if self.touch { 11. } else { 14. }, &text, WHITE, Align::Center);
     }
 }
 

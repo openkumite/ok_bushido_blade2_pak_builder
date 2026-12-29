@@ -1,8 +1,8 @@
 //! The 3D picture: one arena, two fighters and their weapons are loaded at a time.
 use crate::{
     fight::{Action, Fight, Phase, Player, Shown},
-    model::{Model, Moment, Motions, WEAPON},
-    roster::{self, ARENAS, COMMON, DEATHS, SHIFT, WEAPONS, WIN, WOUND},
+    model::{Model, Moment, Motions, Place, WEAPON},
+    roster::{self, AIRS, ARENAS, Air, COMMON, DEATHS, SHIFT, WEAPONS, WIN, WOUND},
 };
 use anyhow::{Context, Result};
 use glam::{Mat4, Vec2, Vec3};
@@ -36,7 +36,7 @@ fn clip(weapon: usize, s: Shown) -> (u8, bool, f32) {
 
 impl View {
     /// Loads what is not there yet.
-    fn load(&mut self, slot: usize, file: &str, place: Option<Vec3>) -> Result<()> {
+    fn load(&mut self, slot: usize, file: &str, place: Option<Place>) -> Result<()> {
         let entry = &mut self.models[slot];
         if entry.as_ref().is_none_or(|m| m.file != file) {
             // The old meshes go first: the new ones have the same numbers.
@@ -46,7 +46,7 @@ impl View {
         Ok(())
     }
     fn arena(&mut self, arena: usize) -> Result<()> {
-        self.load(0, &roster::place(arena), Some(-Vec3::from(ARENAS[arena].ground)))
+        self.load(0, &roster::place(arena), Some(Place { ground: ARENAS[arena].ground.into(), air: &AIRS[arena] }))
     }
 
     fn fighter(&mut self, side: usize, id: usize, p: &Player) -> Result<()> {
@@ -76,14 +76,16 @@ impl View {
         model(side * 2 + 2)?.pose(place, &bones[WEAPON..])
     }
 
-    fn show(&self, eye: Vec3, aim: Vec3, around: Option<[Vec2; 2]>, tick: u32) -> Scene {
+    fn show(&self, arena: usize, eye: Vec3, aim: Vec3, around: Option<[Vec2; 2]>, tick: u32) -> Scene {
         let mut s = Scene::new(eye.into(), aim.into(), 0.64);
-        s.background = Some([10, 12, 20]);
+        let air = &AIRS[arena];
+        let [_, r, g, b] = air.sky.to_be_bytes();
+        s.background = Some([r, g, b]);
         s.tick = tick;
-        s.ambient = [0.72; 3];
-        let toward = [0.3, 0.85, 0.42];
-        s.lights[0] = Light { toward, color: [0.42, 0.40, 0.37] };
-        s.lights[1] = Light { toward: [-0.6, 0.4, -0.65], color: [0.16, 0.18, 0.24] };
+        let [lamp, ambient] = air.fighters.map(Air::color);
+        let toward = air.toward();
+        s.ambient = ambient;
+        s.lights[0] = Light { toward, color: lamp };
         s.shadow = around.map(|at| Shadow { toward, floor: 0., alpha: 0.55, around: at.map(|p| [p.x, 0., p.y]) });
         for m in self.models.iter().take(if around.is_some() { 5 } else { 1 }).flatten() {
             s.meshes.extend(m.meshes());
@@ -99,6 +101,8 @@ impl View {
         if front {
             for p in &mut players {
                 p.facing = right.perp();
+                // The first stance hides the face behind the arms.
+                p.stance = 1;
             }
         }
         for (i, p) in players.iter().enumerate() {
@@ -115,7 +119,7 @@ impl View {
         let to_eye = Vec2::from_angle(intro * 0.6).rotate(right.perp());
         let eye = mid + to_eye * distance;
         let mut scene =
-            self.show(Vec3::new(eye.x, 1.45 + intro, eye.y), Vec3::new(mid.x, 1.12, mid.y), Some(at), f.ticks);
+            self.show(arena, Vec3::new(eye.x, 1.45 + intro, eye.y), Vec3::new(mid.x, 1.12, mid.y), Some(at), f.ticks);
         // Not the walls between the camera and the fighters. The floor in the picture begins farther than 3 m.
         scene.clip[0] = (distance - 1.3).min(3.);
         if let Some((p, parried, age)) = f.spark {
@@ -133,7 +137,7 @@ impl View {
         self.arena(arena)?;
         // From inside, as some arenas have walls all around.
         let way = Vec2::from_angle(tick as f32 * 0.004 + 1.) * ARENAS[arena].radius * 0.9;
-        let scene = self.show(Vec3::new(way.x, 2., way.y), Vec3::new(-way.x, 0.9, -way.y), None, tick);
+        let scene = self.show(arena, Vec3::new(way.x, 2., way.y), Vec3::new(-way.x, 0.9, -way.y), None, tick);
         scene::show(Some(scene));
         Ok(())
     }

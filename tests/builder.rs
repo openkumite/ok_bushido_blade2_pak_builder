@@ -31,7 +31,7 @@ fn one_disc_and_a_playable_module() {
         ("bushido_blade2", "bushido_blade2", true, InputKind::Image)
     );
     assert_eq!(game.version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(game.data, 1);
+    assert_eq!(game.data, 2);
     assert_eq!(disc.optional.iter().map(|p| p.id).collect::<Vec<_>>(), ["music"]);
     let wasm = BushidoBlade2.logic();
     assert!(wasm.starts_with(b"\0asm"));

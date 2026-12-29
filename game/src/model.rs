@@ -1,10 +1,35 @@
 //! The converter's GLBs in OpenKumite's scene. A fighter and a weapon are posed by a motion set's skeleton; an arena
 //! stands still.
+use crate::roster::Air;
 use anyhow::{Context, Result, bail, ensure};
 use glam::{Mat4, Quat, Vec3};
 use gltf::{animation::util::ReadOutputs, scene::Node};
 use kumite_sdk::scene::{self, Filter, Surface, Vertex};
 use std::collections::BTreeMap;
+
+/// What an arena stands in: the ground's middle, which becomes the origin, and its light.
+#[derive(Clone, Copy)]
+pub struct Place<'a> {
+    pub ground: Vec3,
+    pub air: &'a Air,
+}
+
+impl Place<'_> {
+    /// The arena stands still, so its light is part of its colors, as the console adds it at each corner.
+    fn light(&self, normal: Vec3, lit: bool, see_through: bool) -> [f32; 4] {
+        if !lit {
+            return [1.; 4];
+        }
+        let [lamp, ambient] = self.air.arena.map(|c| Vec3::from(Air::color(c)));
+        let mut light = (ambient + lamp * normal.dot(self.air.toward().into()).max(0.)).min(Vec3::splat(255. / 128.));
+        if !see_through {
+            // The engine gives scenery the hue of the fighters' ambient light, but the disc's arenas have their own.
+            let around = Vec3::from(Air::color(self.air.fighters[1]));
+            light /= (1. + (around - around.max_element()) * 1.32).max(Vec3::splat(0.1));
+        }
+        light.extend(1.).into()
+    }
+}
 
 /// The skeleton's nodes come first in both files, in the same order.
 const BONES: usize = 21;
@@ -140,12 +165,12 @@ fn visit(node: &Node, parent: Option<usize>, out: &mut Vec<(usize, Option<usize>
 }
 
 impl Model {
-    /// `place`: an arena, moved by this. None: a fighter or a weapon, to be posed.
-    pub fn load(file: &str, slot: u32, place: Option<Vec3>) -> Result<Self> {
+    /// `place`: an arena. None: a fighter or a weapon, to be posed.
+    pub fn load(file: &str, slot: u32, place: Option<Place>) -> Result<Self> {
         Self::parse(&crate::read(file)?, file, slot, place).with_context(|| file.to_owned())
     }
 
-    fn parse(bytes: &[u8], file: &str, slot: u32, place: Option<Vec3>) -> Result<Self> {
+    fn parse(bytes: &[u8], file: &str, slot: u32, arena: Option<Place>) -> Result<Self> {
         let glb = gltf::Gltf::from_slice(bytes)?;
         let blob = glb.blob.as_deref().context("missing GLB buffer")?;
         let buffer = |b: gltf::Buffer| (b.index() == 0).then_some(blob);
@@ -173,7 +198,7 @@ impl Model {
         for node in glb.scenes().next().context("no scene")?.nodes() {
             visit(&node, None, &mut model.order);
         }
-        let start = Mat4::from_translation(place.unwrap_or_default());
+        let start = Mat4::from_translation(arena.map_or(Vec3::ZERO, |a| -a.ground));
         let mut world = vec![start; model.rest.len()];
         for &(i, parent) in &model.order {
             let n = model.rest[i];
@@ -186,7 +211,7 @@ impl Model {
             let node = glb.nodes().nth(i).context("node")?;
             let Some(mesh) = node.mesh() else { continue };
             // A skin's node does not move it.
-            let place = if place.is_some() { world[i] } else { Mat4::IDENTITY };
+            let place = if arena.is_some() { world[i] } else { Mat4::IDENTITY };
             for prim in mesh.primitives() {
                 let read = prim.reader(buffer);
                 let (points, indices, joints) =
@@ -195,17 +220,22 @@ impl Model {
                 let positions = read.read_positions().context("no positions")?;
                 let normals = read.read_normals().context("no normals")?;
                 let uv = read.read_tex_coords(0).context("no texture places")?.into_f32();
-                let material = if prim.material().alpha_mode() == gltf::material::AlphaMode::Blend {
+                let see_through = prim.material().alpha_mode() == gltf::material::AlphaMode::Blend;
+                let lit = !prim.material().unlit();
+                let material = if see_through {
                     [1.; 4] // one still picture
                 } else {
-                    [0., 1., 0., if model.skin.is_empty() && file.starts_with("arenas") { 0. } else { 1. }]
+                    [0., 1., 0., if arena.is_some() { 0. } else { 1. }]
                 };
-                points.extend(positions.zip(normals).zip(uv).map(|((pos, normal), uv)| Vertex {
-                    pos: place.transform_point3(pos.into()).into(),
-                    uv,
-                    color: [1.; 4],
-                    normal: place.transform_vector3(normal.into()).extend(0.).into(),
-                    material,
+                points.extend(positions.zip(normals).zip(uv).map(|((pos, normal), uv)| {
+                    let normal = place.transform_vector3(normal.into());
+                    Vertex {
+                        pos: place.transform_point3(pos.into()).into(),
+                        uv,
+                        color: arena.map_or([1.; 4], |a| a.light(normal.normalize_or_zero(), lit, see_through)),
+                        normal: normal.extend(0.).into(),
+                        material,
+                    }
                 }));
                 let count = (points.len() - first) as u32;
                 let new: Vec<u32> = read.read_indices().context("no indices")?.into_u32().collect();
@@ -224,19 +254,19 @@ impl Model {
         let mut shapes: Vec<_> = shapes.into_iter().collect();
         let blend = |m: usize| {
             glb.materials().nth(m).is_some_and(|m| m.alpha_mode() == gltf::material::AlphaMode::Blend)
-                && place.is_some()
+                && arena.is_some()
         };
         shapes.sort_by_key(|s| blend(s.0));
         for (n, (m, (points, indices, joints))) in shapes.into_iter().enumerate() {
             let info = glb.materials().nth(m).context("material")?.pbr_metallic_roughness();
             let texture = info.base_color_texture().context("no texture")?.texture().source().index();
-            let surface = match place {
+            let surface = match arena {
                 None => Surface::Actor,
                 Some(_) if blend(m) => Surface::Translucent,
                 Some(_) => Surface::Scenery,
             };
             let (id, material) = (base + n as u32, base + texture as u32);
-            ensure!(scene::mesh(id, material, surface, place.is_none(), &points, &indices), "mesh rejected");
+            ensure!(scene::mesh(id, material, surface, arena.is_none(), &points, &indices), "mesh rejected");
             model.parts.push(Part { mesh: id, points, joints });
         }
         ensure!(!model.parts.is_empty(), "empty model");

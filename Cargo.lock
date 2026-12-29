@@ -79,7 +79,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "bushido_blade2_pak"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "glam",
@@ -704,7 +704,7 @@ dependencies = [
 [[package]]
 name = "ok_bushido_blade2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_bushido_blade2_converter?branch=main#83c04c9f81c0c30b6d73e52bc78b6189a151d144"
+source = "git+https://github.com/openkumite/ok_bushido_blade2_converter?branch=main#46f7fb58cf2a6399d88f3783ef1a302756bf2ae4"
 dependencies = [
  "anyhow",
  "flate2",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "ok_bushido_blade2_pak_builder"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "kumite_pak",

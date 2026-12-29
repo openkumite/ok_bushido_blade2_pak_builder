@@ -29,23 +29,25 @@ The pak is about 190 MB, or 21 MB with `--without bushido_blade2/music`.
 **1 PLAYER VS CPU** or **2 PLAYERS** on one device. Pick a fighter with Left / Right and a weapon with Up / Down. Against the
 CPU you then pick its fighter and weapon too. There are no health bars and no clock: three duels win a match.
 
-| Action | Pad button | Keyboard, one player | Two players: first | Two players: second |
-| --- | --- | --- | --- | --- |
-| Move, also around the opponent | Directions | Arrows | W A S D | Arrows |
-| Quick cut: wounds | 1 | U | F | ; |
-| Heavy cut: kills | 2 | I | G | ' |
-| Next stance | 3 | J | V | . |
-| Parry | 4 | K | B | / |
-| Step in the held direction, or back | L1 / R1 | L | H | Backslash |
+| Action | Pad button | On the screen | Keyboard, one player | Two players: first | Two players: second |
+| --- | --- | --- | --- | --- | --- |
+| Move, also around the opponent | Directions | Directions | Arrows | W A S D | Arrows |
+| Quick cut: wounds | 1 | QUICK | U | F | ; |
+| Heavy cut: kills | 2 | HEAVY | I | G | ' |
+| Next stance | 3 | STANCE | J | V | . |
+| Parry | 4 | PARRY | K | B | / |
+| Step in the held direction, or back | L1 / R1 | STEP | L | H | Backslash |
 
 A wound slows a fighter, and a second one kills. Each weapon has three stances with two cuts each, of different reach and
 speed. A parry only works just before the blade arrives; it then opens the attacker to a quick cut. A missed heavy cut
-leaves you open. When both blades land at once, both fall and nobody wins. Enter pauses and shows the controls.
+leaves you open. When both blades land at once, both fall and nobody wins. Enter, or START on the screen, pauses and shows
+the controls; ESC, or SELECT, goes back.
 
 ## What the alpha covers
 
 37 fighters (the select screen's characters, six of them in two outfits, and others of the story), six weapons and 32
 arenas. The original's move tables, hit volumes and AI are not decoded, so the reach, timing, wounds, CPU and camera are this pak's own.
+Each arena has the light and the sky color of the disc's own table, for itself and for the fighters.
 The motions were chosen by measuring the converted clips, and all fighters share them. A duel stays on the largest flat
 ground of its arena, found by measuring too. The sounds were chosen by their length and spectrum, and the disc does not tell
 which track belongs to which arena.

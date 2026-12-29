@@ -16,7 +16,7 @@ pub const GAME: Game = Game {
     id: "bushido_blade2",
     name: "Bushido Blade 2",
     version: env!("CARGO_PKG_VERSION"),
-    data: 1,
+    data: 2,
     stage: Some("ALPHA"),
     inputs: &[Input {
         id: "bushido_blade2",

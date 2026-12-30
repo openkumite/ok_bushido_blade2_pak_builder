@@ -478,6 +478,8 @@ pub fn voice(file: &str, number: u32) -> u32 {
     all.iter().copied().min_by_key(|n| n.abs_diff(number)).unwrap_or(number)
 }
 pub const WINS: &str = "motions/WIN.glb";
+/// The sheet of flares, sparks, smoke and flames.
+pub const EFFECTS: &str = "images/effects.png";
 /// Whether a match with fighters of other games uses the file.
 pub fn shared(path: &str) -> bool {
     let fighter = |f: &Fighter| {
@@ -493,6 +495,7 @@ pub fn shared(path: &str) -> bool {
             || (0..WEAPONS.len()).any(|w| path == motions(set(f.file, w)))
     };
     path == WINS
+        || path == EFFECTS
         || path == motions(COMMON)
         || SHOTS.contains(&path)
         || SWING.contains(&path)

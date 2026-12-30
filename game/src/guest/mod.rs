@@ -1585,6 +1585,7 @@ impl Guest {
                 let near = if self.data.clips.gun { 1.2 } else { reach };
                 match () {
                     _ if other.down && far < reach && luck < 0.25 => self.pressed(1, 2, other),
+                    _ if other.down && far >= reach && luck < 0.6 => mind.dir = 6,
                     _ if other.down || other.invulnerable => mind.dir = if far < 1.3 { 4 } else { 5 },
                     _ if far < REACH && luck < 0.12 => self.pressed(3, [5, 6, 4][mind.of(3)], other),
                     _ if far < near && luck < 0.75 => self.pressed(1 << mind.of(2), 1 + mind.of(6) as u8, other),

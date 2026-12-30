@@ -478,9 +478,6 @@ pub fn voice(file: &str, number: u32) -> u32 {
     all.iter().copied().min_by_key(|n| n.abs_diff(number)).unwrap_or(number)
 }
 pub const WINS: &str = "motions/WIN.glb";
-pub fn title(arena: usize) -> String {
-    format!("images/arenas/S{arena:02}_title.png")
-}
 /// Whether a match with fighters of other games uses the file.
 pub fn shared(path: &str) -> bool {
     let fighter = |f: &Fighter| {
@@ -504,7 +501,7 @@ pub fn shared(path: &str) -> bool {
         || MUSIC.contains(&path)
         || ["U", "S"].iter().any(|s| sheath(s).iter().any(|m| path == mesh(*m)))
         || WEAPONS.iter().any(|w| path == w.file)
-        || (0..ARENAS.len()).any(|a| path == place(a) || path == title(a))
+        || (0..ARENAS.len()).any(|a| path == place(a))
         || FIGHTERS.iter().any(fighter)
 }
 

@@ -90,7 +90,7 @@ fn fights(root: &std::path::Path, who: usize, arm: usize) -> Vec<String> {
         g[0].stand();
         wait(&mut g, [pad(0); 2], 40);
         let feet = [Joint::FootL, Joint::FootR].map(|j| g[0].matrices()[rig.slot(j).unwrap()].w_axis.y);
-        if !feet.iter().all(|y| (-0.01..0.35).contains(y)) {
+        if !feet.iter().all(|y| (0.1..0.4).contains(y)) {
             bad.push(format!("{id}: feet at {feet:?} in stance {s}"));
         }
         // the four ways, and a jump that ends
@@ -148,7 +148,11 @@ fn fights(root: &std::path::Path, who: usize, arm: usize) -> Vec<String> {
             place(&mut g, gap);
             let Some(n) = g[0].blow(side, 5) else { continue };
             g[0].strike(n);
-            wait(&mut g, [pad(0), Pad { right: true, ..pad(0) }], 40);
+            // (away from the other, who may rush past)
+            for _ in 0..40 {
+                let right = g[0].at.x < g[1].at.x;
+                step(&mut g, [pad(0), Pad { right, left: !right, ..pad(0) }]);
+            }
             let level = clips.all[&n].strikes.iter().any(|s| s.height < 0.42 * clips.bones.scale);
             if g[1].health < 10000 && !level && g[0].at.x < g[1].at.x {
                 bad.push(format!("{id}: blow {n} goes through a guard: {}", g[1].health));

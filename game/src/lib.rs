@@ -17,7 +17,7 @@ use roster::{ARENAS, FIGHTERS, MODES};
 fn read(file: &str) -> Result<Vec<u8>> {
     sdk::file(&format!("assets/{file}")).with_context(|| format!("missing {file}"))
 }
-fn png(bytes: &[u8]) -> Result<image::RgbaImage> {
+pub fn png(bytes: &[u8]) -> Result<image::RgbaImage> {
     Ok(image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8())
 }
 fn texture(id: u32, file: &str, whole: bool) -> Result<()> {

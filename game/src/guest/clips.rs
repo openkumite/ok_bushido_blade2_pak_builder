@@ -1,6 +1,6 @@
 //! The disc's motions as a match with others uses them, and what can be measured of each: when the blade cuts, how high
 //! and from which side.
-use crate::model::{BONES, Local, Motions, Shape, WEAPON};
+use crate::model::{BONES, Local, Motions, Shape, Tips, WEAPON};
 use anyhow::{Context, Result, ensure};
 use glam::{Mat4, Quat, Vec3};
 use ok_pak_common::rig::{Joint, Rig};
@@ -67,6 +67,7 @@ pub struct Skeleton {
     offset: [Vec3; BONES],
     order: Vec<usize>,
     pub scale: f32,
+    tips: Tips,
 }
 
 impl Skeleton {
@@ -78,16 +79,22 @@ impl Skeleton {
         }
         let order = shape.order.iter().map(|o| o.0).filter(|i| *i < BONES).collect();
         let offset = std::array::from_fn(|i| shape.rest[i].t);
-        Ok(Self { parent, offset, order, scale: offset[THIGH].length() / 0.432 })
+        // (0.39: the thigh in every motion set)
+        Ok(Self { parent, offset, order, scale: offset[THIGH].length() / 0.39, tips: shape.tips() })
     }
     /// Over the place they stand at, looking along +Z.
     pub fn world(&self, pose: &Pose) -> World {
         let mut world = [(Vec3::ZERO, Quat::IDENTITY); BONES];
         for &i in &self.order {
             let (at, way) = self.parent[i].map_or((Vec3::ZERO, Quat::from_rotation_y(PI)), |p| world[p]);
-            let t = if matches!(i, 0 | WEAPON..) { pose[i].t } else { self.offset[i] };
+            let t = match i {
+                0 | WEAPON.. => pose[i].t,
+                _ => self.offset[i],
+            };
             world[i] = (at + way * t, way * pose[i].r);
         }
+        let lift = self.tips.under(|bone| Mat4::from_rotation_translation(world[bone].1, world[bone].0));
+        world.iter_mut().for_each(|p| p.0.y += lift);
         world
     }
     /// The motions are made for a fighter of scale 1.
@@ -204,7 +211,8 @@ impl Clips {
         for (first, set) in [(0, sets[0]), (COMMON, sets[1]), (WIN, sets[2])] {
             for (n, kind, mut frames) in set.frames().filter(|c| first != WIN || c.1 == win) {
                 frames.iter_mut().for_each(|f| me.bones.fit(f));
-                let strikes = if matches!(kind, "ATTACK" | "HOM_AT") { me.strikes(&frames) } else { vec![] };
+                let strikes =
+                    if matches!(kind, "ATTACK" | "HOM_AT") { me.strikes(&frames, kind == "HOM_AT") } else { vec![] };
                 let shot =
                     if gun && first == 0 && kind == "ATTACK" { me.shot(&frames, strikes.is_empty()) } else { None };
                 let id = first + if first == WIN { 0 } else { u16::from(n) };
@@ -247,7 +255,8 @@ impl Clips {
     }
 
     /// The disc's own list of these is not known: a blade cuts while its tip is fast and ahead.
-    fn strikes(&self, frames: &[Pose]) -> Vec<Strike> {
+    /// (`leap`: it rises faster than it comes down, and that is what cuts.)
+    fn strikes(&self, frames: &[Pose], leap: bool) -> Vec<Strike> {
         let world: Vec<_> = frames.iter().map(|f| self.bones.world(f)).collect();
         let mut hot = vec![(0f32, Vec3::ZERO, Vec3::ZERO); frames.len()];
         for hand in 0..2 {
@@ -267,7 +276,7 @@ impl Clips {
         if top < 20. {
             return vec![];
         }
-        let live = |f: usize| hot[f].0 > (top * 0.5).max(11.);
+        let live = |f: usize| hot[f].0 > (top * if leap { 0.35 } else { 0.5 }).max(11.);
         let mut all: Vec<Strike> = vec![];
         let mut f = 1;
         while f < hot.len() {
@@ -285,10 +294,17 @@ impl Clips {
                 f += 1;
             }
             // (a feint stops over the head)
+            // (a fast one crosses the middle between two frames)
             let blade = (from..f).filter(|f| hot[*f].0 > 0.).flat_map(|f| {
-                let (hand, body) = (world[f][WEAPON].0, world[f][0].0 * Vec3::new(1., 0., 1.));
-                let tip = hot[f].1;
-                (3..=10).map(move |i| hand.lerp(tip, i as f32 / 10.) - body)
+                let ends = |f: usize| {
+                    let body = world[f][0].0 * Vec3::new(1., 0., 1.);
+                    (world[f][WEAPON].0 - body, self.tip(&world[f], 0) - body)
+                };
+                let (a, b) = (ends(f - 1), ends(f));
+                (0..64).map(move |i| {
+                    let (t, along) = ((i / 8 + 1) as f32 / 8., (i % 8 + 3) as f32 / 10.);
+                    a.0.lerp(b.0, t).lerp(a.1.lerp(b.1, t), along)
+                })
             });
             let hurts = blade.filter(|p| p.z > 0.45 && p.x.abs() < 0.7 && p.y < 1.7 * self.bones.scale);
             let Some(near) = hurts.min_by(|a, b| a.x.abs().total_cmp(&b.x.abs())) else { continue };

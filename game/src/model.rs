@@ -168,7 +168,41 @@ pub struct Shape {
     pub order: Vec<(usize, Option<usize>)>,
     pub skin: Vec<(usize, Mat4)>,
 }
+impl Shape {
+    pub fn tips(&self) -> Tips {
+        Tips::new(&self.pieces, &self.skin)
+    }
+}
 
+/// Points of the feet, the hands and the head, each in its bone's space: the motions push some of them through the floor.
+/// (What hangs from the rest of the body may.)
+pub struct Tips(Vec<(usize, Vec3)>);
+
+impl Tips {
+    const BONES: [usize; 5] = [3, 7, 11, 15, 18];
+
+    fn new(pieces: &[Piece], skin: &[(usize, Mat4)]) -> Self {
+        let mut all = vec![];
+        for (joint, (bone, bind)) in skin.iter().enumerate().filter(|s| Self::BONES.contains(&s.1.0)) {
+            let own = |(v, (j, w)): (&Vertex, &([usize; 2], f32))| {
+                (j[0] == joint && *w > 0.99).then(|| bind.transform_point3(v.pos.into()))
+            };
+            let points: Vec<Vec3> =
+                pieces.iter().flat_map(|p| p.points.iter().zip(&p.joints)).filter_map(own).collect();
+            // (the outermost ones do for all)
+            for way in (0..27).filter(|n| *n != 13) {
+                let way = Vec3::from([1, 3, 9].map(|k| (way / k % 3 - 1) as f32));
+                let far = points.iter().max_by(|a, b| a.dot(way).total_cmp(&b.dot(way)));
+                all.extend(far.map(|p| (*bone, *p)));
+            }
+        }
+        Self(all)
+    }
+    /// How far under the floor the lowest one is.
+    pub fn under(&self, place: impl Fn(usize) -> Mat4) -> f32 {
+        self.0.iter().map(|(bone, p)| -place(*bone).transform_point3(*p).y).fold(0., f32::max)
+    }
+}
 struct Part {
     mesh: u32,
     points: Vec<Vertex>,
@@ -181,6 +215,7 @@ pub struct Model {
     /// Every node after its parent.
     order: Vec<(usize, Option<usize>)>,
     skin: Vec<(usize, Mat4)>,
+    tips: Tips,
     materials: Vec<u32>,
     parts: Vec<Part>,
 }
@@ -299,8 +334,10 @@ impl Model {
     }
 
     fn parse(bytes: &[u8], file: &str, slot: u32, arena: Option<Place>) -> Result<Self> {
-        let Shape { pictures, pieces, rest, order, skin } = Shape::read(bytes, arena)?;
-        let mut model = Self { file: file.to_owned(), rest, order, skin, materials: vec![], parts: vec![] };
+        let shape = Shape::read(bytes, arena)?;
+        let tips = shape.tips();
+        let Shape { pictures, pieces, rest, order, skin } = shape;
+        let mut model = Self { file: file.to_owned(), rest, order, skin, tips, materials: vec![], parts: vec![] };
         // Each model has a range of 128 meshes and materials.
         let base = slot * 128;
         ensure!(pictures.len() <= 128 && pieces.len() <= 128, "too many textures");
@@ -358,6 +395,8 @@ impl Model {
             world[i] = parent.map_or(Mat4::IDENTITY, |p| world[p]) * Mat4::from_rotation_translation(n.r, n.t);
         }
         world.truncate(BONES);
+        let lift = Mat4::from_translation(Vec3::Y * self.tips.under(|bone| world[bone]));
+        world.iter_mut().for_each(|m| *m = lift * *m);
         Ok(world)
     }
 

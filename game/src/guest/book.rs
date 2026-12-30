@@ -228,7 +228,8 @@ impl Book {
         }
         // what no string leads to gets a command of its own
         for n in left {
-            if !me.reached().contains(&n) && !me.put(clips, near(n), n) {
+            // (one that is in full swing at once is the end of a string, and nothing by itself)
+            if clips.all[&n].begins() > 2 && !me.reached().contains(&n) && !me.put(clips, near(n), n) {
                 me.spare.push(n);
             }
         }

@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use book::{Book, TAPS};
-use clips::{BELT, CHEST, COMMON, Clips, FEET, HANDS, HEAD, HIPS, JOINTS, Pose, Skeleton, WIN, World, lerp};
+use clips::{BELT, CHEST, COMMON, Clips, HANDS, HEAD, HIPS, JOINTS, Pose, Skeleton, WIN, World, lerp};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use ok_pak_common::{
     input::Pad,
@@ -534,10 +534,7 @@ impl Guest {
         self.pose = now;
         let mut world = bones.world(&now);
         let at = self.position();
-        // a leap's legs hang under where the clip has the floor
-        let low = FEET.map(|f| world[f].0.y).into_iter().fold(f32::MAX, f32::min);
-        let up = if matches!(self.act, Jump) { (-low - self.at.y).max(0.) } else { 0. };
-        world.iter_mut().for_each(|p| *p = (at + Vec3::Y * up + way * p.0, way * p.1));
+        world.iter_mut().for_each(|p| *p = (at + way * p.0, way * p.1));
         let wish = foe.filter(|_| self.neutral()).map_or(Vec2::ZERO, |foe| {
             let to = way.inverse() * (foe - world[HEAD].0);
             Vec2::new(to.x.atan2(to.z).clamp(-0.7, 0.7), to.y.atan2(flat(to).length().max(0.3)).clamp(-0.45, 0.45))
@@ -608,6 +605,10 @@ impl Guest {
         let shot = self.now().shot.filter(|_| self.act == Strike && self.load < 6)?;
         let age = self.frame - shot as f32;
         (0. ..3.).contains(&age).then(|| (self.data.clips.tip(&self.shown, 0), (age * 2.) as u32))
+    }
+    /// The way of each bullet in this tick.
+    pub fn bullets(&self) -> impl Iterator<Item = [Vec3; 2]> + '_ {
+        self.shots.iter().filter(|s| s.what == What::Bullet).map(|s| [s.was, s.at])
     }
     /// A ring of a cry: its middle, how long ago it began.
     pub fn cry(&self) -> Option<(Vec3, u32)> {
@@ -811,6 +812,7 @@ impl Guest {
     fn strike(&mut self, clip: u16) {
         self.drift = Vec3::ZERO;
         self.start(Strike, clip);
+        self.fade = FADE.min(self.now().begins().saturating_sub(1) as u32 * 2);
         if self.tick.is_multiple_of(3) {
             self.say(&[6, 7, 8, 9]);
         }
@@ -975,7 +977,9 @@ impl Guest {
                 let to = Quat::from_rotation_y(-aim) * flat(self.foe - self.at).normalize_or(self.face);
                 let off = -self.face.cross(to).y.atan2(self.face.dot(to));
                 if self.frame < self.now().begins() as f32 && self.met.is_none() {
-                    self.face = Quat::from_rotation_y((-off).clamp(-0.05, 0.05)) * self.face;
+                    // (in time for a cut that comes at once)
+                    let most = (aim.abs() / (self.now().begins() * 2) as f32).max(0.05);
+                    self.face = Quat::from_rotation_y((-off).clamp(-most, most)) * self.face;
                 }
             }
             Land | Rise | Repelled | Shift => {
@@ -1195,8 +1199,7 @@ impl Guest {
     fn cut(&self) -> Option<usize> {
         let on = self.frame as usize;
         let all = self.now().strikes.iter().enumerate();
-        let mut now =
-            all.filter(|(k, s)| (s.from..s.to.max(s.from + 1)).contains(&on) && self.struck.is_none_or(|was| *k > was));
+        let mut now = all.filter(|(k, s)| (s.from - 1..s.to).contains(&on) && self.struck.is_none_or(|was| *k > was));
         now.next().map(|s| s.0).filter(|_| self.act == Strike)
     }
     /// What can hurt now: a cut of the blade, or something in the air, by its place.
@@ -1204,9 +1207,10 @@ impl Guest {
         if let Some(k) = self.cut() {
             let mut all = vec![];
             for hand in 0..if self.data.second && Clips::out(&self.pose) { 2 } else { 1 } {
-                let ends = |w: &World| (w[WEAPON + hand].0, self.data.clips.tip(w, hand));
+                // (from the arms on: a rush ends nearer to the other than the hilt is)
+                let ends = |w: &World| (w[WEAPON + hand].0.lerp(w[CHEST].0, 0.4), self.data.clips.tip(w, hand));
                 let ((a, b), (c, d)) = (ends(&self.previous), ends(&self.shown));
-                let n = (self.data.clips.blades[hand] / 0.12).ceil();
+                let n = (a.distance(b) / 0.12).ceil();
                 let ball = |t: f32| Sweep { from: a.lerp(b, t), to: c.lerp(d, t), radius: 0.09 };
                 all.extend((0..=n as i32).map(|i| ball(i as f32 / n)));
             }

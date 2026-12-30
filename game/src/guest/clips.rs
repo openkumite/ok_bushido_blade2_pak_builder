@@ -113,6 +113,8 @@ impl Skeleton {
             9..=11 => turn(PI / 2.),
             12..=14 | 16 | 17 => turn(PI),
             15 | 18 => Quat::from_rotation_y(PI),
+            // (its face is along its +X, its crown along its +Z)
+            HEAD => Quat::from_mat3(&glam::Mat3::from_cols(Vec3::Z, Vec3::X, Vec3::Y)),
             _ => up,
         };
         let long = |i: usize| self.offset[i].length();

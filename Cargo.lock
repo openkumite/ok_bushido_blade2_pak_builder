@@ -707,7 +707,7 @@ dependencies = [
 [[package]]
 name = "ok_bushido_blade2_converter"
 version = "0.1.0"
-source = "git+https://github.com/openkumite/ok_bushido_blade2_converter?branch=main#f194eedd4ac5c3ac25fbca7af887df7e59209675"
+source = "git+https://github.com/openkumite/ok_bushido_blade2_converter?branch=main#f9151085aaa2ebd2ba23371d981c1811c579a4dc"
 dependencies = [
  "anyhow",
  "flate2",

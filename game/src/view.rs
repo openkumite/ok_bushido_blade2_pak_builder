@@ -46,7 +46,11 @@ impl View {
         Ok(())
     }
     fn arena(&mut self, arena: usize) -> Result<()> {
-        self.load(0, &roster::place(arena), Some(Place { ground: ARENAS[arena].ground.into(), air: &AIRS[arena] }))
+        self.load(
+            0,
+            &roster::place(arena),
+            Some(Place { ground: ARENAS[arena].ground.into(), air: &AIRS[arena], hued: true }),
+        )
     }
 
     fn fighter(&mut self, side: usize, id: usize, p: &Player) -> Result<()> {

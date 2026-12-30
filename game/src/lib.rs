@@ -1,9 +1,10 @@
 //! Local duels with the fighters, weapons, arenas and sounds of the player's own Bushido Blade 2 disc.
 mod fight;
-mod model;
+pub mod guest;
+pub mod model;
 mod party;
 #[allow(dead_code)]
-mod roster;
+pub mod roster;
 mod ui;
 mod view;
 
@@ -253,6 +254,7 @@ impl Game for App {
         }
     }
 }
+#[cfg(feature = "game")]
 sdk::game!(App);
 
 #[cfg(test)]

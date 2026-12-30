@@ -1,8 +1,8 @@
 //! The command line and OpenKumite's WASI builder share this conversion.
 use anyhow::{Result, ensure};
 use ok_bushido_blade2_converter::{Wanted, pack};
-use ok_converter_common::io::DiscFile;
-use ok_pak_common::builder::{Game, Input, InputKind, Job, NOTE, Out, Pak, PakBuilder, Part, Sources};
+use ok_converter_common::{disc::Disc, io::DiscFile};
+use ok_pak_common::builder::{Game, Input, InputKind, Job, NOTE, Out, Pak, PakBuilder, Part, Sources, Vfs};
 use std::collections::BTreeSet;
 
 #[path = "../game/src/roster.rs"]
@@ -44,6 +44,17 @@ pub fn files(music: bool) -> BTreeSet<String> {
     let tracks = roster::MUSIC.into_iter().chain([roster::MENU_MUSIC]).filter(|_| music);
     list.extend(rest.chain(tracks).map(str::to_owned));
     list
+}
+
+/// What a match with fighters of other games shows and plays, into an empty folder: a part of another pak.
+pub fn convert(disc: &Disc, job: &Job, files: &dyn Vfs, music: bool) -> Result<()> {
+    let data = disc.data()?;
+    let music = music && data.whole_sectors();
+    if !music {
+        (job.log)(&format!("{NOTE}Building without music."));
+    }
+    let file = |path: &str| roster::shared(path) && (music || !path.starts_with("ost/"));
+    pack(&job.ctx(files), data, &Wanted { clip: &|_| true, file: &file })
 }
 
 pub struct BushidoBlade2;

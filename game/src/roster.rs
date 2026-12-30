@@ -375,6 +375,136 @@ pub fn motions(set: &str) -> String {
     format!("motions/{set}.glb")
 }
 
+/// What a fighter has besides the weapon. The models are numbers in the disc's `DATA8/WEP0000`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Extra {
+    /// Flies straight and turns over.
+    Thrown(u8),
+    /// Comes back.
+    Returns(u8),
+    /// Falls, and bursts where it lands.
+    Bomb(u8),
+    /// Hops along the floor.
+    Frog(u8),
+    /// Of no use whatever.
+    Trifle(u8),
+    /// Stuns who is near.
+    Cry,
+    /// Dirt from the floor.
+    Dirt,
+}
+pub fn extra(name: &str) -> Extra {
+    match name {
+        "KANNUKI" => Extra::Thrown(20),
+        "MIKADO" => Extra::Thrown(24),
+        "UTSUSEMI" | "MATSUMUSHI" => Extra::Thrown(26),
+        "TATSUMI" | "RED SHADOW" => Extra::Thrown(28),
+        "SAZANKA" => Extra::Thrown(30),
+        "NIGHTSTALKER" | "GREY NINJA" | "MASKED NINJA" => Extra::Thrown(32),
+        "GENGORO" => Extra::Thrown(36),
+        "KAUN" => Extra::Thrown(38),
+        "JO" => Extra::Thrown(40),
+        "HONGOU" => Extra::Thrown(42),
+        "HIGHWAYMAN" => Extra::Thrown(44),
+        "UTAMARU" => Extra::Trifle(46),
+        "SUMINAGASHI" => Extra::Bomb(50),
+        "TONY UMEDA" => Extra::Returns(52),
+        "CHIHIRO" => Extra::Frog(54),
+        "ISOHACHI" => Extra::Cry,
+        _ => Extra::Dirt,
+    }
+}
+/// The firearm of the two who have one, and its motion set.
+pub fn gun(name: &str) -> Option<(u8, &'static str)> {
+    match name {
+        "HOKKYOKU TSUBAME" => Some((92, "GN")),
+        "SCHUVALTZ KATZE" => Some((94, "GS")),
+        _ => None,
+    }
+}
+/// The motion set of a fighter, by the model's file, with one of `WEAPONS`: some have a stance of their own with one of
+/// them. A 4 in its name is a stance with two swords, a 5 one with the sword sheathed.
+pub fn set(file: &str, weapon: usize) -> &'static str {
+    match (file, WEAPONS[weapon].set) {
+        ("M001" | "M101" | "M103" | "M306", "U123") => "U134",
+        ("M109", "U123") => "U124",
+        ("M003" | "M200" | "M208", "U123") => "U125",
+        ("M004" | "M201", "U123") => "U235",
+        ("M104", "S123") => "S234",
+        ("M205", "S123") => "S124",
+        ("M207", "S123") => "S125",
+        (_, set) => set,
+    }
+}
+/// What the other hand has in the stance with two swords, by the model's file: the sword, its scabbard, and the one in
+/// the other.
+pub fn second(file: &str) -> [u8; 3] {
+    match file {
+        "M103" | "M109" => [26, 76, 78],
+        "M205" => [44, 80, 82],
+        _ => [28, 84, 86],
+    }
+}
+/// The scabbard of the katana or the broadsword, and the sword in it.
+pub fn sheath(set: &str) -> [u8; 2] {
+    if set.starts_with('S') { [64, 68] } else { [56, 60] }
+}
+pub fn mesh(mesh: u8) -> String {
+    format!("weapons/mesh_{mesh:02}.glb")
+}
+/// The two loudest beginnings among the sounds of the last weapons: the rifle's shot and the pistol's.
+pub const SHOTS: [&str; 2] = ["sfx/DATA8_WEP0014_1_01.wav", "sfx/DATA8_WEP0015_1_01.wav"];
+/// Who has a voice. What each of its numbers is for is not decoded: 6 to 13 are there for most, and 11 is the longest.
+pub const VOICES: [&str; 33] = [
+    "M000", "M001", "M002", "M003", "M004", "M005", "M100", "M101", "M102", "M103", "M104", "M105", "M106", "M107",
+    "M108", "M109", "M110", "M111", "M200", "M201", "M202", "M203", "M204", "M205", "M206", "M207", "M208", "M209",
+    "M210", "M211", "M300", "M301", "M306",
+];
+/// The nearest number to this one that the fighter has.
+pub fn voice(file: &str, number: u32) -> u32 {
+    let all: &[u32] = match file {
+        "M105" => &[2, 3, 4, 5, 6, 7, 8, 9],
+        "M107" => &[1, 4, 5, 6, 7, 8, 9, 10, 11],
+        "M110" => &[2, 3, 4, 5, 6, 7, 8, 9],
+        "M204" => &[2, 3, 4, 5, 6, 7, 8, 9],
+        "M207" => &[2, 4, 5, 6, 7, 8, 9, 10, 11],
+        "M209" => &[2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        "M210" => &[2, 3, 4, 5, 6, 7, 8, 9],
+        "M300" => &[1],
+        "M301" => &[1, 2, 3, 4, 5, 6, 7],
+        "M306" => &[1, 2, 3, 5, 6, 7],
+        _ => &[6, 7, 8, 9, 10, 11, 12, 13],
+    };
+    all.iter().copied().min_by_key(|n| n.abs_diff(number)).unwrap_or(number)
+}
+pub const WINS: &str = "motions/WIN.glb";
+/// Whether a match with fighters of other games uses the file.
+pub fn shared(path: &str) -> bool {
+    let fighter = |f: &Fighter| {
+        let extra = match extra(f.name) {
+            Extra::Thrown(m) | Extra::Returns(m) | Extra::Bomb(m) | Extra::Frog(m) | Extra::Trifle(m) => Some(m),
+            _ => None,
+        };
+        let meshes = extra.into_iter().chain(gun(f.name).map(|g| g.0)).chain(second(f.file));
+        path == format!("fighters/{}.glb", f.file)
+            || path.strip_prefix("voices/").is_some_and(|p| p.starts_with(f.file))
+            || meshes.into_iter().any(|m| path == mesh(m))
+            || gun(f.name).is_some_and(|g| path == motions(g.1))
+            || (0..WEAPONS.len()).any(|w| path == motions(set(f.file, w)))
+    };
+    path == WINS
+        || path == motions(COMMON)
+        || SHOTS.contains(&path)
+        || SWING.contains(&path)
+        || [HIT, KILL, PARRY].contains(&path)
+        || path.starts_with("images/portraits/")
+        || MUSIC.contains(&path)
+        || ["U", "S"].iter().any(|s| sheath(s).iter().any(|m| path == mesh(*m)))
+        || WEAPONS.iter().any(|w| path == w.file)
+        || (0..ARENAS.len()).any(|a| path == place(a))
+        || FIGHTERS.iter().any(fighter)
+}
+
 /// Whether the game uses the clip of this name, such as "U123_028_KAMAE".
 pub fn uses(name: &str) -> bool {
     let mut parts = name.split('_');

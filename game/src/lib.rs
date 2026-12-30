@@ -1,9 +1,10 @@
 //! Local duels with the fighters, weapons, arenas and sounds of the player's own Bushido Blade 2 disc.
 mod fight;
-mod model;
+pub mod guest;
+pub mod model;
 mod party;
 #[allow(dead_code)]
-mod roster;
+pub mod roster;
 mod ui;
 mod view;
 
@@ -16,7 +17,7 @@ use roster::{ARENAS, FIGHTERS, MODES};
 fn read(file: &str) -> Result<Vec<u8>> {
     sdk::file(&format!("assets/{file}")).with_context(|| format!("missing {file}"))
 }
-fn png(bytes: &[u8]) -> Result<image::RgbaImage> {
+pub fn png(bytes: &[u8]) -> Result<image::RgbaImage> {
     Ok(image::load_from_memory_with_format(bytes, image::ImageFormat::Png)?.into_rgba8())
 }
 fn texture(id: u32, file: &str, whole: bool) -> Result<()> {
@@ -253,6 +254,7 @@ impl Game for App {
         }
     }
 }
+#[cfg(feature = "game")]
 sdk::game!(App);
 
 #[cfg(test)]

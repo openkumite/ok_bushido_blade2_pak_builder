@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 pub struct Place<'a> {
     pub ground: Vec3,
     pub air: &'a Air,
+    /// Whether the scene's own light has the hue of the fighters'.
+    pub hued: bool,
 }
 
 impl Place<'_> {
@@ -22,7 +24,7 @@ impl Place<'_> {
         }
         let [lamp, ambient] = self.air.arena.map(|c| Vec3::from(Air::color(c)));
         let mut light = (ambient + lamp * normal.dot(self.air.toward().into()).max(0.)).min(Vec3::splat(255. / 128.));
-        if !see_through {
+        if self.hued && !see_through {
             // The engine gives scenery the hue of the fighters' ambient light, but the disc's arenas have their own.
             let around = Vec3::from(Air::color(self.air.fighters[1]));
             light /= (1. + (around - around.max_element()) * 1.32).max(Vec3::splat(0.1));
@@ -32,14 +34,14 @@ impl Place<'_> {
 }
 
 /// The skeleton's nodes come first in both files, in the same order.
-const BONES: usize = 21;
+pub const BONES: usize = 21;
 const THIGH: usize = 14;
 pub const WEAPON: usize = 19;
 
 #[derive(Clone, Copy)]
-struct Local {
-    t: Vec3,
-    r: Quat,
+pub struct Local {
+    pub t: Vec3,
+    pub r: Quat,
 }
 
 enum Keys {
@@ -67,13 +69,16 @@ impl Channel {
 }
 
 struct Clip {
+    /// What the disc calls it, such as "KAMAE".
+    kind: String,
     seconds: f32,
     channels: Vec<Channel>,
 }
 
 impl Clip {
     fn read(a: gltf::Animation, blob: &[u8]) -> Result<Self> {
-        let mut clip = Self { seconds: 0., channels: vec![] };
+        let kind = a.name().unwrap_or_default().splitn(3, '_').nth(2).unwrap_or_default().to_owned();
+        let mut clip = Self { kind, seconds: 0., channels: vec![] };
         for c in a.channels() {
             let read = c.reader(|_| Some(blob));
             let times: Vec<f32> = read.read_inputs().context("missing times")?.collect();
@@ -116,7 +121,10 @@ pub struct Moment<'a> {
 
 impl Motions {
     pub fn load(file: &str) -> Result<Self> {
-        let glb = gltf::Gltf::from_slice(&crate::read(file)?)?;
+        Self::parse(file, &crate::read(file)?)
+    }
+    pub fn parse(file: &str, bytes: &[u8]) -> Result<Self> {
+        let glb = gltf::Gltf::from_slice(bytes)?;
         let blob = glb.blob.as_deref().context("missing GLB buffer")?;
         let mut clips = BTreeMap::new();
         for a in glb.animations() {
@@ -127,12 +135,77 @@ impl Motions {
         let thigh = glb.nodes().nth(THIGH).context("no thigh")?.transform().decomposed().0;
         Ok(Self { file: file.to_owned(), thigh: Vec3::from(thigh).length(), clips })
     }
+    /// Each clip's number, what it is and its frames, 30 a second, each with every bone in its parent's space.
+    pub fn frames(&self) -> impl Iterator<Item = (u8, &str, Vec<[Local; BONES]>)> + '_ {
+        self.clips.iter().map(|(n, clip)| {
+            let frame = |f: i32| {
+                let mut pose = [Local { t: Vec3::ZERO, r: Quat::IDENTITY }; BONES];
+                clip.channels.iter().for_each(|c| c.sample(f as f32 / 30., &mut pose));
+                pose.iter_mut().for_each(|l| l.r = l.r.normalize());
+                pose
+            };
+            (*n, &*clip.kind, (0..=(clip.seconds * 30.).round() as i32).map(frame).collect())
+        })
+    }
 }
 
+/// All of a model that has one picture.
+pub struct Piece {
+    pub picture: usize,
+    pub points: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    /// Two joints and the first one's weight. None: the whole piece follows the first matrix.
+    pub joints: Vec<([usize; 2], f32)>,
+    pub see_through: bool,
+}
+/// What is in a file.
+pub struct Shape {
+    pub pictures: Vec<image::RgbaImage>,
+    /// What is seen through goes last.
+    pub pieces: Vec<Piece>,
+    pub rest: Vec<Local>,
+    /// Every node after its parent.
+    pub order: Vec<(usize, Option<usize>)>,
+    pub skin: Vec<(usize, Mat4)>,
+}
+impl Shape {
+    pub fn tips(&self) -> Tips {
+        Tips::new(&self.pieces, &self.skin)
+    }
+}
+
+/// Points of the feet, the hands and the head, each in its bone's space: the motions push some of them through the floor.
+/// (What hangs from the rest of the body may.)
+pub struct Tips(Vec<(usize, Vec3)>);
+
+impl Tips {
+    const BONES: [usize; 5] = [3, 7, 11, 15, 18];
+
+    fn new(pieces: &[Piece], skin: &[(usize, Mat4)]) -> Self {
+        let mut all = vec![];
+        for (joint, (bone, bind)) in skin.iter().enumerate().filter(|s| Self::BONES.contains(&s.1.0)) {
+            let own = |(v, (j, w)): (&Vertex, &([usize; 2], f32))| {
+                (j[0] == joint && *w > 0.99).then(|| bind.transform_point3(v.pos.into()))
+            };
+            let points: Vec<Vec3> =
+                pieces.iter().flat_map(|p| p.points.iter().zip(&p.joints)).filter_map(own).collect();
+            // (the outermost ones do for all)
+            for way in (0..27).filter(|n| *n != 13) {
+                let way = Vec3::from([1, 3, 9].map(|k| (way / k % 3 - 1) as f32));
+                let far = points.iter().max_by(|a, b| a.dot(way).total_cmp(&b.dot(way)));
+                all.extend(far.map(|p| (*bone, *p)));
+            }
+        }
+        Self(all)
+    }
+    /// How far under the floor the lowest one is.
+    pub fn under(&self, place: impl Fn(usize) -> Mat4) -> f32 {
+        self.0.iter().map(|(bone, p)| -place(*bone).transform_point3(*p).y).fold(0., f32::max)
+    }
+}
 struct Part {
     mesh: u32,
     points: Vec<Vertex>,
-    /// Two joints and the first one's weight. None: the whole part follows the first matrix.
     joints: Vec<([usize; 2], f32)>,
 }
 
@@ -142,6 +215,7 @@ pub struct Model {
     /// Every node after its parent.
     order: Vec<(usize, Option<usize>)>,
     skin: Vec<(usize, Mat4)>,
+    tips: Tips,
     materials: Vec<u32>,
     parts: Vec<Part>,
 }
@@ -164,28 +238,17 @@ fn visit(node: &Node, parent: Option<usize>, out: &mut Vec<(usize, Option<usize>
     }
 }
 
-impl Model {
-    /// `place`: an arena. None: a fighter or a weapon, to be posed.
-    pub fn load(file: &str, slot: u32, place: Option<Place>) -> Result<Self> {
-        Self::parse(&crate::read(file)?, file, slot, place).with_context(|| file.to_owned())
-    }
-
-    fn parse(bytes: &[u8], file: &str, slot: u32, arena: Option<Place>) -> Result<Self> {
+impl Shape {
+    /// `arena`: it stands there. None: a fighter or a weapon, to be posed.
+    pub fn read(bytes: &[u8], arena: Option<Place>) -> Result<Self> {
         let glb = gltf::Gltf::from_slice(bytes)?;
         let blob = glb.blob.as_deref().context("missing GLB buffer")?;
         let buffer = |b: gltf::Buffer| (b.index() == 0).then_some(blob);
-        let mut model =
-            Self { file: file.to_owned(), rest: vec![], order: vec![], skin: vec![], materials: vec![], parts: vec![] };
-        // Each model has a range of 128 meshes and materials.
-        let base = slot * 128;
-        ensure!(glb.images().len() <= 128 && glb.materials().len() <= 128, "too many textures");
+        let mut model = Self { pictures: vec![], pieces: vec![], rest: vec![], order: vec![], skin: vec![] };
         for im in glb.images() {
             let gltf::image::Source::View { view, .. } = im.source() else { bail!("external image") };
             let png = blob.get(view.offset()..).and_then(|b| b.get(..view.length())).context("texture range")?;
-            let png = crate::png(png)?;
-            let id = base + im.index() as u32;
-            ensure!(scene::material(id, [png.width(), png.height()], Filter::Sharp, &png), "texture rejected");
-            model.materials.push(id);
+            model.pictures.push(crate::png(png)?);
         }
         if let Some(skin) = glb.skins().next() {
             let binds = skin.reader(buffer).read_inverse_bind_matrices().context("missing bind matrices")?;
@@ -205,8 +268,8 @@ impl Model {
             world[i] = parent.map_or(start, |p| world[p]) * Mat4::from_rotation_translation(n.r, n.t);
         }
         // An arena is hundreds of small meshes: all that share a texture become one.
-        type Shape = (Vec<Vertex>, Vec<u32>, Vec<([usize; 2], f32)>);
-        let mut shapes: BTreeMap<usize, Shape> = BTreeMap::new();
+        type Joined = (Vec<Vertex>, Vec<u32>, Vec<([usize; 2], f32)>);
+        let mut shapes: BTreeMap<usize, Joined> = BTreeMap::new();
         for &(i, _) in &model.order {
             let node = glb.nodes().nth(i).context("node")?;
             let Some(mesh) = node.mesh() else { continue };
@@ -250,27 +313,49 @@ impl Model {
                 }
             }
         }
-        // What is seen through goes last.
-        let mut shapes: Vec<_> = shapes.into_iter().collect();
-        let blend = |m: usize| {
-            glb.materials().nth(m).is_some_and(|m| m.alpha_mode() == gltf::material::AlphaMode::Blend)
-                && arena.is_some()
-        };
-        shapes.sort_by_key(|s| blend(s.0));
-        for (n, (m, (points, indices, joints))) in shapes.into_iter().enumerate() {
-            let info = glb.materials().nth(m).context("material")?.pbr_metallic_roughness();
-            let texture = info.base_color_texture().context("no texture")?.texture().source().index();
+        for (m, (points, indices, joints)) in shapes {
+            let info = glb.materials().nth(m).context("material")?;
+            let see_through = info.alpha_mode() == gltf::material::AlphaMode::Blend;
+            let texture = info.pbr_metallic_roughness().base_color_texture().context("no texture")?;
+            let picture = texture.texture().source().index();
+            model.pieces.push(Piece { picture, points, indices, joints, see_through });
+        }
+        model.pieces.sort_by_key(|p| p.see_through);
+        ensure!(!model.pieces.is_empty(), "empty model");
+        ensure!(model.skin.is_empty() || model.skin.len() == BONES && model.rest.len() > BONES, "another skeleton");
+        Ok(model)
+    }
+}
+
+impl Model {
+    /// `place`: an arena. None: a fighter or a weapon, to be posed.
+    pub fn load(file: &str, slot: u32, place: Option<Place>) -> Result<Self> {
+        Self::parse(&crate::read(file)?, file, slot, place).with_context(|| file.to_owned())
+    }
+
+    fn parse(bytes: &[u8], file: &str, slot: u32, arena: Option<Place>) -> Result<Self> {
+        let shape = Shape::read(bytes, arena)?;
+        let tips = shape.tips();
+        let Shape { pictures, pieces, rest, order, skin } = shape;
+        let mut model = Self { file: file.to_owned(), rest, order, skin, tips, materials: vec![], parts: vec![] };
+        // Each model has a range of 128 meshes and materials.
+        let base = slot * 128;
+        ensure!(pictures.len() <= 128 && pieces.len() <= 128, "too many textures");
+        for (n, png) in pictures.iter().enumerate() {
+            let id = base + n as u32;
+            ensure!(scene::material(id, [png.width(), png.height()], Filter::Sharp, png), "texture rejected");
+            model.materials.push(id);
+        }
+        for (n, p) in pieces.into_iter().enumerate() {
             let surface = match arena {
                 None => Surface::Actor,
-                Some(_) if blend(m) => Surface::Translucent,
+                Some(_) if p.see_through => Surface::Translucent,
                 Some(_) => Surface::Scenery,
             };
-            let (id, material) = (base + n as u32, base + texture as u32);
-            ensure!(scene::mesh(id, material, surface, arena.is_none(), &points, &indices), "mesh rejected");
-            model.parts.push(Part { mesh: id, points, joints });
+            let (id, material) = (base + n as u32, base + p.picture as u32);
+            ensure!(scene::mesh(id, material, surface, arena.is_none(), &p.points, &p.indices), "mesh rejected");
+            model.parts.push(Part { mesh: id, points: p.points, joints: p.joints });
         }
-        ensure!(!model.parts.is_empty(), "empty model");
-        ensure!(model.skin.is_empty() || model.skin.len() == BONES && model.rest.len() > BONES, "another skeleton");
         Ok(model)
     }
 
@@ -310,6 +395,8 @@ impl Model {
             world[i] = parent.map_or(Mat4::IDENTITY, |p| world[p]) * Mat4::from_rotation_translation(n.r, n.t);
         }
         world.truncate(BONES);
+        let lift = Mat4::from_translation(Vec3::Y * self.tips.under(|bone| world[bone]));
+        world.iter_mut().for_each(|m| *m = lift * *m);
         Ok(world)
     }
 
